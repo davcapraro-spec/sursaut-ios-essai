@@ -394,6 +394,14 @@ class VisionLama {
   final String? error;
 }
 
+/// Avancement en direct d'un téléchargement ou d'un calcul du pont (texte lisible, [fraction] de 0 à 1, -1 si inconnue).
+class VisionProgress {
+  const VisionProgress({this.text = '', this.fraction = -1});
+
+  final String text;
+  final double fraction;
+}
+
 /// Résultat d'un essai de diffusion (Stable Diffusion inpainting, 512 x 512).
 class VisionDiffusion {
   const VisionDiffusion({this.rgba, this.report = '', this.totalMs = 0, this.peakMB = 0, this.error});
@@ -563,6 +571,22 @@ class VisionBridge {
       return const VisionLama(error: 'LaMa 800 indisponible (pas un iPad).');
     } on PlatformException catch (e) {
       return VisionLama(error: e.message ?? e.code);
+    }
+  }
+
+  /// Avancement en direct de l'opération du pont en cours (téléchargement ou calcul d'un modèle).
+  static Future<VisionProgress> progress() async {
+    try {
+      final Map<Object?, Object?>? r = await _methods.invokeMapMethod<Object?, Object?>('progress');
+      if (r == null) return const VisionProgress();
+      return VisionProgress(
+        text: r['text']?.toString() ?? '',
+        fraction: (r['fraction'] is num) ? (r['fraction']! as num).toDouble() : -1,
+      );
+    } on MissingPluginException {
+      return const VisionProgress();
+    } on PlatformException {
+      return const VisionProgress();
     }
   }
 

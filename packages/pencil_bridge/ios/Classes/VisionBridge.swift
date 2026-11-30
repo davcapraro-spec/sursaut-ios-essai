@@ -14,7 +14,7 @@ final class VisionBridge {
       name: "sursaut/vision/methods",
       binaryMessenger: registrar.messenger())
     channel.setMethodCallHandler { call, result in
-      guard call.method == "instanceMask" || call.method == "listPersons" || call.method == "faceParts" || call.method == "bodyParts" || call.method == "samEncode" || call.method == "samDecode" || call.method == "lamaStatus" || call.method == "lamaDownload" || call.method == "lamaFill" || call.method == "iterSeg" || call.method == "lamaBigStatus" || call.method == "lamaBigDownload" || call.method == "lamaBigFill" || call.method == "diffusionStatus" || call.method == "diffusionDownload" || call.method == "diffusionGenerate" else {
+      guard call.method == "instanceMask" || call.method == "listPersons" || call.method == "faceParts" || call.method == "bodyParts" || call.method == "samEncode" || call.method == "samDecode" || call.method == "lamaStatus" || call.method == "lamaDownload" || call.method == "lamaFill" || call.method == "iterSeg" || call.method == "lamaBigStatus" || call.method == "lamaBigDownload" || call.method == "lamaBigFill" || call.method == "diffusionStatus" || call.method == "diffusionDownload" || call.method == "diffusionGenerate" || call.method == "progress" else {
         result(FlutterMethodNotImplemented)
         return
       }
@@ -73,6 +73,10 @@ final class VisionBridge {
             rgba: imgData, mask: mskData, prompt: prompt, negative: negative, steps: steps, guidance: guidance, seed: seed, units: units)
           DispatchQueue.main.async { result(out) }
         }
+        return
+      }
+      if call.method == "progress" {
+        result(ProgressBoard.snapshot())
         return
       }
       if call.method == "lamaBigStatus" {

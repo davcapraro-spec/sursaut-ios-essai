@@ -4,6 +4,25 @@ import CryptoKit
 import Flutter
 import Foundation
 
+/// Suivi en direct (texte et avancement de 0 à 1, -1 = inconnu) lu par Dart toutes les demi-secondes pendant un téléchargement ou un calcul.
+final class ProgressBoard {
+  private static let lock = NSLock()
+  private static var text = ""
+  private static var fraction = -1.0
+  static func set(_ t: String, _ f: Double = -1) {
+    lock.lock()
+    text = t
+    fraction = f
+    lock.unlock()
+  }
+  static func clear() { set("", -1) }
+  static func snapshot() -> [String: Any] {
+    lock.lock()
+    defer { lock.unlock() }
+    return ["text": text, "fraction": fraction]
+  }
+}
+
 /// ESSAI : suppression par diffusion (Stable Diffusion 1.5 « Inpainting », Core ML 6 bits, dépôt Hugging Face
 /// `LocalMuseAI/coreml-cyberrealistic-v8-inpaint-6bit`, licence CreativeML Open RAIL-M, ≈ 958 Mo, fenêtre fixe 512 x 512).
 /// Ce pont est séparé de LaMa : rien n'est changé dans la suppression par IA actuelle.
@@ -93,7 +112,7 @@ final class DiffusionBridge {
     return ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? -1
   }
 
-  private static func fetch(_ part: Part, to dest: URL) -> String? {
+  private static func fetch(_ part: Part, to dest: URL, doneBytes: Double, totalBytes: Double, index: Int, count: Int) -> String? {
     if let exact = part.exactBytes, fileSize(dest) == exact { return nil }  // déjà là
     guard let url = URL(string: repo + part.path) else { return "Adresse invalide : \(part.path)" }
     let sem = DispatchSemaphore(value: 0)
@@ -117,8 +136,15 @@ final class DiffusionBridge {
       }
       sem.signal()
     }
+    let partSize = Double(part.exactBytes ?? part.minBytes)
+    let observation = task.progress.observe(\.fractionCompleted, options: [.new]) { p, _ in
+      let got = doneBytes + p.fractionCompleted * partSize
+      let f = totalBytes > 0 ? min(1, got / totalBytes) : -1
+      ProgressBoard.set(String(format: "Téléchargement du modèle : %.0f / %.0f Mo (fichier %d sur %d)", got / 1_048_576, totalBytes / 1_048_576, index, count), f)
+    }
     task.resume()
     sem.wait()
+    observation.invalidate()
     if let problem = problem { return problem }
     guard let file = tmp else { return "Téléchargement vide (\(part.path))." }
     defer { try? FileManager.default.removeItem(at: file) }
@@ -146,8 +172,13 @@ final class DiffusionBridge {
     guard let dir = try? baseURL() else { return fail("Dossier des modèles introuvable.") }
     let marker = dir.appendingPathComponent("complete.txt")
     if FileManager.default.fileExists(atPath: marker.path) { return ["ok": true, "already": true] }
-    for part in parts {
-      if let problem = fetch(part, to: dir.appendingPathComponent(part.path)) { return fail(problem) }
+    defer { ProgressBoard.clear() }
+    let totalBytes = parts.reduce(0.0) { $0 + Double($1.exactBytes ?? $1.minBytes) }
+    var done = 0.0
+    for (i, part) in parts.enumerated() {
+      ProgressBoard.set("Téléchargement du modèle : fichier \(i + 1) sur \(parts.count)", totalBytes > 0 ? done / totalBytes : -1)
+      if let problem = fetch(part, to: dir.appendingPathComponent(part.path), doneBytes: done, totalBytes: totalBytes, index: i + 1, count: parts.count) { return fail(problem) }
+      done += Double(part.exactBytes ?? part.minBytes)
     }
     try? "ok".write(to: marker, atomically: true, encoding: .utf8)
     return ["ok": true, "already": false]
@@ -263,8 +294,10 @@ final class DiffusionBridge {
     func ms(_ d: Date) -> Int { return Int(Date().timeIntervalSince(d) * 1000) }
     func samplePeak() { peak = max(peak, footprintMB()) }
 
+    defer { ProgressBoard.clear() }
     do {
       // 1. Texte
+      ProgressBoard.set("Texte : chargement du codeur (la première fois, l'iPad prépare le modèle : cela peut être long)…", 0.02)
       let dir = try baseURL()
       if tokenizer == nil {
         tokenizer = ClipTokenizer(vocabURL: dir.appendingPathComponent("vocab.json"), mergesURL: dir.appendingPathComponent("merges.txt"))
@@ -293,6 +326,7 @@ final class DiffusionBridge {
       samplePeak()
 
       // 2. Image masquée -> latents
+      ProgressBoard.set("Image : chargement et calcul du codeur d'image…", 0.06)
       t0 = Date()
       let imageArr = try makeArray([1, 3, n, n], .float16)
       let ip = imageArr.dataPointer.assumingMemoryBound(to: Float16.self)
@@ -343,6 +377,7 @@ final class DiffusionBridge {
       }
 
       // 3. Boucle de diffusion (DDIM, sans hasard ajouté)
+      ProgressBoard.set("Réseau principal : chargement (la première fois, l'iPad prépare le modèle : cela peut être long)…", 0.08)
       t0 = Date()
       let unet = try loadModel("Unet", units: wanted)
       let loadUnetMs = ms(t0)
@@ -375,6 +410,7 @@ final class DiffusionBridge {
       var firstStepMs = 0
       for (k, t) in timesteps.enumerated() {
         let stepStart = Date()
+        ProgressBoard.set("Diffusion : pas \(k + 1) sur \(nSteps) (\(Int(Date().timeIntervalSince(t0) * 1000) / 1000) s depuis le début de la boucle)", 0.10 + 0.80 * Double(k) / Double(nSteps))
         for b in 0..<2 {
           let base = b * 9 * plane
           for i in 0..<(4 * plane) { sp[base + i] = Float16(latents[i]) }
@@ -407,6 +443,7 @@ final class DiffusionBridge {
       lines.append("Réseau principal : chargement \(loadUnetMs) ms, premier pas \(firstStepMs) ms, \(nSteps) pas en \(ms(t0) - loadUnetMs) ms")
 
       // 4. Image finale
+      ProgressBoard.set("Image finale : décodage…", 0.92)
       t0 = Date()
       let zArr = try makeArray([1, 4, 64, 64], .float16)
       let zp = zArr.dataPointer.assumingMemoryBound(to: Float16.self)

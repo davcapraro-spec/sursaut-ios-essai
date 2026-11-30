@@ -92,8 +92,12 @@ final class LamaBigBridge {
       }
       sem.signal()
     }
+    let observation = task.progress.observe(\.fractionCompleted, options: [.new]) { p, _ in
+      ProgressBoard.set(String(format: "Téléchargement de LaMa : %@ %.0f %%", (path as NSString).lastPathComponent, p.fractionCompleted * 100), p.fractionCompleted)
+    }
     task.resume()
     sem.wait()
+    observation.invalidate()
     if let problem = problem { return problem }
     guard let file = tmp else { return "Téléchargement vide." }
     defer { try? FileManager.default.removeItem(at: file) }
@@ -117,6 +121,7 @@ final class LamaBigBridge {
   static func download() -> [String: Any] {
     lock.lock()
     defer { lock.unlock() }
+    defer { ProgressBoard.clear() }
     guard let compiled = try? compiledURL() else { return fail("Dossier des modèles introuvable.") }
     if FileManager.default.fileExists(atPath: compiled.path) { return ["ok": true, "already": true] }
     let pkg = FileManager.default.temporaryDirectory.appendingPathComponent("LaMaBig.mlpackage", isDirectory: true)
@@ -127,6 +132,7 @@ final class LamaBigBridge {
         return fail(problem)
       }
     }
+    ProgressBoard.set("LaMa : préparation du modèle sur l'iPad (compilation)…", -1)
     do {
       let built = try MLModel.compileModel(at: pkg)
       try? FileManager.default.removeItem(at: compiled)

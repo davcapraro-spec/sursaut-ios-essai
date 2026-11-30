@@ -12,7 +12,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:pencil_bridge/pencil_bridge.dart'
-    show VisionBridge, VisionDiffusion, VisionFace, VisionFaces, VisionLama, VisionMaskResult, VisionParts, VisionSam;
+    show VisionBridge, VisionDiffusion, VisionFace, VisionFaces, VisionLama, VisionProgress, VisionMaskResult, VisionParts, VisionSam;
 import 'package:share_plus/share_plus.dart';
 
 import '../../engine/engine.dart';
@@ -723,6 +723,16 @@ class _DevelopPageState extends State<DevelopPage> {
     if (hadPending) await _reopenPhoto();
   }
 
+  /// Pendant une opération longue du pont : affiche dans [_rmInfo] l'avancement (téléchargement, étape) et le temps écoulé.
+  Timer _startRmTicker(String label) {
+    final Stopwatch sw = Stopwatch()..start();
+    return Timer.periodic(const Duration(milliseconds: 600), (Timer _) async {
+      final VisionProgress p = await VisionBridge.progress();
+      if (!mounted) return;
+      setState(() => _rmInfo = '${p.text.isNotEmpty ? p.text : label} · ${sw.elapsed.inSeconds} s');
+    });
+  }
+
   Future<void> _rmRun() async {
     final Uint8List? rgba = _srcRgba;
     final Uint8List? plane = _rmPlane;
@@ -731,6 +741,7 @@ class _DevelopPageState extends State<DevelopPage> {
       return;
     }
     setState(() => _rmBusy = true);
+    final Timer tick = _startRmTicker('LaMa reconstruit le fond…');
     try {
       if (!await VisionBridge.lamaBigPresent()) {
         _say('Téléchargement de LaMa (≈ 217 Mo, de préférence en Wi-Fi)… patientez, ne quittez pas l\'application.');
@@ -773,8 +784,10 @@ class _DevelopPageState extends State<DevelopPage> {
         _rmInfo = 'Reconstruction faite en ${(r.runMs / 1000).toStringAsFixed(1)} s'
             '${win.tooBig ? ' · zone grande : le résultat peut être moins net' : ''}.';
       });
+      tick.cancel();
       await _reopenPhoto();
     } finally {
+      tick.cancel();
       if (mounted) setState(() => _rmBusy = false);
     }
   }
@@ -846,14 +859,6 @@ class _DevelopPageState extends State<DevelopPage> {
     setState(() => _diffBusy = true);
     final List<ui.Image> shown = <ui.Image>[];
     try {
-      if (!await VisionBridge.diffusionPresent()) {
-        _say('Téléchargement du modèle de diffusion (≈ 958 Mo, Wi-Fi conseillé)… patientez, ne quittez pas l\'application.');
-        final String? e = await VisionBridge.diffusionDownload();
-        if (e != null) {
-          _say(e);
-          return;
-        }
-      }
       final AiWindow? win = aiWindow(plane, _rmPw, _rmPh, _w, _h);
       if (win == null) {
         _say('Peignez d\'abord la zone à remplir.');
@@ -880,7 +885,10 @@ class _DevelopPageState extends State<DevelopPage> {
       double guidance = 5.0;
       int seed = 1;
       bool busy = false;
-      String info = 'Appuyez sur « Générer » : chaque appui donne une nouvelle variante (graine suivante).';
+      String progressText = '';
+      double? progressFrac;
+      int elapsedS = 0;
+      String info = 'Appuyez sur « Générer » : chaque appui donne une nouvelle variante (graine suivante). Le premier appui télécharge le modèle (≈ 958 Mo).';
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -888,19 +896,50 @@ class _DevelopPageState extends State<DevelopPage> {
           builder: (BuildContext context, StateSetter setLocal) {
             Future<void> generate() async {
               if (busy) return;
+              final Stopwatch sw = Stopwatch()..start();
               setLocal(() {
                 busy = true;
-                info = 'Diffusion en cours (graine $seed)… plusieurs dizaines de secondes, patientez.';
+                progressText = 'Démarrage…';
+                progressFrac = null;
+                elapsedS = 0;
+                info = 'Diffusion en cours (graine $seed). Ne quittez pas l\'application.';
               });
-              final VisionDiffusion r = await VisionBridge.diffusionGenerate(
-                crop,
-                mask,
-                prompt: promptCtl.text,
-                negative: negCtl.text,
-                steps: steps,
-                guidance: guidance,
-                seed: seed,
-              );
+              final Timer tick = Timer.periodic(const Duration(milliseconds: 500), (Timer _) async {
+                final VisionProgress p = await VisionBridge.progress();
+                if (!context.mounted) return;
+                setLocal(() {
+                  if (p.text.isNotEmpty) progressText = p.text;
+                  progressFrac = p.fraction >= 0 ? p.fraction : null;
+                  elapsedS = sw.elapsed.inSeconds;
+                });
+              });
+              VisionDiffusion r;
+              try {
+                if (!await VisionBridge.diffusionPresent()) {
+                  final String? e = await VisionBridge.diffusionDownload();
+                  if (e != null) {
+                    tick.cancel();
+                    if (context.mounted) {
+                      setLocal(() {
+                        busy = false;
+                        info = e;
+                      });
+                    }
+                    return;
+                  }
+                }
+                r = await VisionBridge.diffusionGenerate(
+                  crop,
+                  mask,
+                  prompt: promptCtl.text,
+                  negative: negCtl.text,
+                  steps: steps,
+                  guidance: guidance,
+                  seed: seed,
+                );
+              } finally {
+                tick.cancel();
+              }
               ui.Image? img;
               final Uint8List? out = r.rgba;
               if (out != null) {
@@ -941,6 +980,12 @@ class _DevelopPageState extends State<DevelopPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(info, style: const TextStyle(fontSize: 12)),
+                      if (busy) ...<Widget>[
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(value: progressFrac),
+                        const SizedBox(height: 4),
+                        Text('$progressText · $elapsedS s', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                      ],
                       const SizedBox(height: 6),
                       TextField(controller: promptCtl, decoration: const InputDecoration(labelText: 'Texte (anglais)', isDense: true)),
                       const SizedBox(height: 6),
