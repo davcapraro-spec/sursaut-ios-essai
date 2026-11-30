@@ -540,6 +540,7 @@ class _DevelopPageState extends State<DevelopPage> {
   }
 
   bool _lamaBusy = false;
+  bool _lamaBigBusy = false;
 
   // -- Supprimer (IA) : l'objet touché est remplacé par un fond reconstruit par LaMa (rustine posée sur la photo avant les réglages) ------
   List<AiPatch> _patches = <AiPatch>[]; // rustines gardées (enregistrées avec la photo, annulables)
@@ -934,6 +935,131 @@ class _DevelopPageState extends State<DevelopPage> {
     final Completer<ui.Image> c = Completer<ui.Image>();
     ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, c.complete);
     return c.future;
+  }
+
+  /// ESSAI LaMa 800 : LaMa non compressé (≈ 217 Mo, fenêtre 800 x 800), même zone au centre que « Essai LaMa ». Compare la carte graphique
+  /// et le processeur seul ; si le trou n'a pas été rempli (sens du masque non confirmé par la fiche du modèle), essaie le masque inversé.
+  /// Sert à savoir si les remplissages violets du LaMa compressé (6 bits) viennent de sa compression.
+  Future<void> _lamaBigTest() async {
+    final Uint8List? rgba = _srcRgba;
+    if (rgba == null || _w == 0 || _h == 0) {
+      _say('Ouvrez d\'abord une photo.');
+      return;
+    }
+    if (_lamaBigBusy) return;
+    setState(() => _lamaBigBusy = true);
+    try {
+      if (!await VisionBridge.lamaBigPresent()) {
+        _say('Téléchargement de LaMa 800 (≈ 217 Mo)… patientez, ne quittez pas l\'application (Wi-Fi conseillé).');
+        final String? e = await VisionBridge.lamaBigDownload();
+        if (e != null) {
+          _say(e);
+          return;
+        }
+      }
+      const int n = 800;
+      final int side = math.min(_w, _h);
+      final Uint8List crop = lamaCrop(rgba, _w, _h, (_w - side) ~/ 2, (_h - side) ~/ 2, side, outSide: n);
+      final Uint8List mask = lamaEllipseMask(400, 400, 110, 156, side: n);
+      _say('LaMa 800 remplit une zone au centre de la photo…');
+      final VisionLama a = await VisionBridge.lamaBigFill(crop, mask, units: 'cpuAndGPU');
+      if (!mounted) return;
+      final Uint8List? filledA = a.rgba;
+      if (a.error != null || filledA == null) {
+        _say(a.error ?? 'LaMa 800 n\'a rien rendu.');
+        return;
+      }
+      final VisionLama b = await VisionBridge.lamaBigFill(crop, mask, units: 'cpuOnly');
+      if (!mounted) return;
+      final Uint8List? filledB = b.rgba;
+      final List<double> before = lamaMeanColor(crop, mask, side: n);
+      final List<double> afterA = lamaMeanColor(filledA, mask, side: n);
+      final bool unchanged = <int>[0, 1, 2].every((int c) => (before[c] - afterA[c]).abs() < 6);
+      VisionLama? inv;
+      if (unchanged) {
+        _say('Le trou semble inchangé : essai avec le masque inversé…');
+        final Uint8List flipped = Uint8List.fromList(<int>[for (final int v in mask) v > 127 ? 0 : 255]);
+        inv = await VisionBridge.lamaBigFill(crop, flipped, units: 'cpuAndGPU');
+        if (!mounted) return;
+      }
+      final Uint8List outer = lamaEllipseMask(400, 400, 150, 196, side: n);
+      final Uint8List ring = Uint8List(n * n);
+      for (int i = 0; i < ring.length; i++) {
+        if (outer[i] > 127 && mask[i] <= 127) ring[i] = 255;
+      }
+      String rgb(Uint8List px, Uint8List region) {
+        final List<double> m = lamaMeanColor(px, region, side: n);
+        return '${m[0].round()}/${m[1].round()}/${m[2].round()}';
+      }
+
+      String timing(String name, VisionLama r) => r.error != null
+          ? '$name : ${r.error}'
+          : '$name : chargement ${r.loadMs.round()} ms, calcul ${r.runMs.round()} ms, mémoire ${r.memBeforeMB.round()} → ${r.memAfterMB.round()} Mo';
+      final Uint8List? filledI = inv?.rgba;
+      final String colors = 'Couleur moyenne R/V/B · pourtour : ${rgb(crop, ring)} · zone avant : ${rgb(crop, mask)} · '
+          'après A (carte graphique) : ${rgb(filledA, mask)} · après B (processeur seul) : ${filledB == null ? '—' : rgb(filledB, mask)}'
+          '${filledI == null ? '' : ' · après masque inversé : ${rgb(filledI, mask)}'}';
+      final String timings = '${timing('A', a)}\n${timing('B', b)}${inv == null ? '' : '\n${timing('Inversé', inv)}'}';
+      final List<String> titles = <String>[
+        'Avant',
+        'Zone à remplir',
+        'Après A (carte graphique)',
+        'Après B (processeur seul)',
+        if (filledI != null) 'Après (masque inversé)',
+      ];
+      final List<ui.Image> imgs = await Future.wait(<Future<ui.Image>>[
+        _rgbaImage(crop, n, n),
+        _rgbaImage(lamaShowHole(crop, mask, side: n), n, n),
+        _rgbaImage(filledA, n, n),
+        _rgbaImage(filledB ?? crop, n, n),
+        if (filledI != null) _rgbaImage(filledI, n, n),
+      ]);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext context) => AlertDialog(
+          title: const Text('Essai LaMa 800 (non compressé)'),
+          content: SizedBox(
+            width: 1000,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(timings, style: const TextStyle(fontSize: 12)),
+                  const SizedBox(height: 4),
+                  Text(colors, style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                  const SizedBox(height: 4),
+                  Text(a.info, style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      for (int i = 0; i < imgs.length; i++)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.all(3),
+                            child: Column(
+                              children: <Widget>[
+                                Text(titles[i], style: const TextStyle(fontSize: 11), textAlign: TextAlign.center),
+                                AspectRatio(aspectRatio: 1, child: RawImage(image: imgs[i], fit: BoxFit.contain)),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: <Widget>[TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Fermer'))],
+        ),
+      );
+      for (final ui.Image i in imgs) {
+        i.dispose();
+      }
+    } finally {
+      if (mounted) setState(() => _lamaBigBusy = false);
+    }
   }
 
   /// Essai de la segmentation au toucher de Vision (iPadOS 27) : on touche la photo, le masque de l'objet s'affiche en rouge.
@@ -4335,6 +4461,7 @@ class _DevelopPageState extends State<DevelopPage> {
         title: const Text('Développement'),
         actions: <Widget>[
           TextButton(onPressed: ready && !_lamaBusy ? _lamaTest : null, child: Text(_lamaBusy ? 'LaMa…' : 'Essai LaMa')),
+          TextButton(onPressed: ready && !_lamaBigBusy ? _lamaBigTest : null, child: Text(_lamaBigBusy ? 'LaMa 800…' : 'Essai LaMa 800')),
           TextButton(onPressed: ready ? _visionTest : null, child: const Text('Essai Vision')),
           TextButton(
               onPressed: ready && !_cropMode ? _enterCrop : null, child: const Text('Recadrer')),

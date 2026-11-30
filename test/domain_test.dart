@@ -1130,6 +1130,18 @@ void main() {
       expect(<int>[b[c], b[c + 1], b[c + 2], b[c + 3]], <int>[0, 0, 0, 200]);
       expect(b[0], 200);
     });
+    test('la fenêtre peut avoir un autre côté que 512 (essai LaMa 800)', () {
+      final Uint8List px = Uint8List(100 * 100 * 4)..fillRange(0, 100 * 100 * 4, 90);
+      final Uint8List big = lamaCrop(px, 100, 100, 0, 0, 100, outSide: 800);
+      expect(big.length, 800 * 800 * 4);
+      expect(big[(400 * 800 + 400) * 4], 90);
+      final Uint8List m = lamaEllipseMask(400, 400, 110, 156, side: 800);
+      expect(m.length, 800 * 800);
+      expect(m[400 * 800 + 400], 255);
+      expect(m[0], 0);
+      expect(lamaMeanColor(big, m, side: 800), <double>[90, 90, 90]);
+      expect(lamaShowHole(big, m, side: 800)[(400 * 800 + 400) * 4], 128);
+    });
     test('la couleur moyenne d\'une région est celle de ses pixels', () {
       final Uint8List img = Uint8List(kLamaSide * kLamaSide * 4);
       for (int i = 0; i < kLamaSide * kLamaSide; i++) {

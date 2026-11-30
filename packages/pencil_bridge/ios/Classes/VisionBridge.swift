@@ -14,7 +14,7 @@ final class VisionBridge {
       name: "sursaut/vision/methods",
       binaryMessenger: registrar.messenger())
     channel.setMethodCallHandler { call, result in
-      guard call.method == "instanceMask" || call.method == "listPersons" || call.method == "faceParts" || call.method == "bodyParts" || call.method == "samEncode" || call.method == "samDecode" || call.method == "lamaStatus" || call.method == "lamaDownload" || call.method == "lamaFill" || call.method == "iterSeg" else {
+      guard call.method == "instanceMask" || call.method == "listPersons" || call.method == "faceParts" || call.method == "bodyParts" || call.method == "samEncode" || call.method == "samDecode" || call.method == "lamaStatus" || call.method == "lamaDownload" || call.method == "lamaFill" || call.method == "iterSeg" || call.method == "lamaBigStatus" || call.method == "lamaBigDownload" || call.method == "lamaBigFill" else {
         result(FlutterMethodNotImplemented)
         return
       }
@@ -28,6 +28,34 @@ final class VisionBridge {
           return
         }
         IterativeSegBridge.segment(rgba: typed.data, width: w, height: h, points: pts) { out in
+          DispatchQueue.main.async { result(out) }
+        }
+        return
+      }
+      if call.method == "lamaBigStatus" {
+        result(LamaBigBridge.status())
+        return
+      }
+      if call.method == "lamaBigDownload" {
+        DispatchQueue.global(qos: .userInitiated).async {
+          let out = LamaBigBridge.download()
+          DispatchQueue.main.async { result(out) }
+        }
+        return
+      }
+      if call.method == "lamaBigFill" {
+        guard let a = call.arguments as? [String: Any],
+          let img = a["rgba"] as? FlutterStandardTypedData,
+          let msk = a["mask"] as? FlutterStandardTypedData
+        else {
+          result(["error": "Image ou masque manquant pour LaMa 800."])
+          return
+        }
+        let imgData = img.data
+        let mskData = msk.data
+        let units = (a["units"] as? String) ?? "cpuAndGPU"
+        DispatchQueue.global(qos: .userInitiated).async {
+          let out = LamaBigBridge.fill(rgba: imgData, mask: mskData, units: units)
           DispatchQueue.main.async { result(out) }
         }
         return
