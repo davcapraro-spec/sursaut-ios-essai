@@ -1082,9 +1082,8 @@ class _DevelopPageState extends State<DevelopPage> {
         _say(r.error ?? 'LaMa n\'a rien rendu.');
         return;
       }
-      // Variante B : le trou est mis à zéro avant le calcul (LaMa d'origine reçoit « image x (1 - masque) »).
-      final Uint8List blank = lamaBlankHole(crop, mask);
-      final VisionLama r2 = await VisionBridge.lamaFill(blank, mask);
+      // Variante C : même calcul sur le processeur seul (la carte graphique travaille en demi-précision).
+      final VisionLama r2 = await VisionBridge.lamaFill(crop, mask, cpuOnly: true);
       if (!mounted) return;
       final Uint8List? filledB = r2.rgba;
       final Uint8List grown = growMask(mask, 14);
@@ -1098,12 +1097,13 @@ class _DevelopPageState extends State<DevelopPage> {
       }
 
       final String colors = 'Couleur moyenne R/V/B · pourtour : ${rgb(crop, ring)} · zone avant : ${rgb(crop, mask)} · '
-          'après A : ${rgb(filled, mask)} · après B : ${filledB == null ? (r2.error ?? 'rien') : rgb(filledB, mask)}';
+          'après A : ${rgb(filled, mask)} · après C : ${filledB == null ? (r2.error ?? 'rien') : rgb(filledB, mask)}\n'
+          'A : ${r.units} · C : ${r2.units.isEmpty ? '—' : r2.units} (chargement ${r2.loadMs.round()} ms, calcul ${r2.runMs.round()} ms)';
       final List<ui.Image> imgs = await Future.wait(<Future<ui.Image>>[
         _lamaImage(crop),
         _lamaImage(lamaShowHole(crop, mask)),
         _lamaImage(filled),
-        _lamaImage(filledB ?? blank),
+        _lamaImage(filledB ?? crop),
       ]);
       if (!mounted) return;
       await showDialog<void>(
@@ -1131,7 +1131,7 @@ class _DevelopPageState extends State<DevelopPage> {
                           padding: const EdgeInsets.all(4),
                           child: Column(
                             children: <Widget>[
-                              Text(<String>['Avant', 'Zone à remplir', 'Après A (tel quel)', 'Après B (trou vidé)'][i], style: const TextStyle(fontSize: 12)),
+                              Text(<String>['Avant', 'Zone à remplir', 'Après A (carte graphique)', 'Après C (processeur seul)'][i], style: const TextStyle(fontSize: 12)),
                               AspectRatio(aspectRatio: 1, child: RawImage(image: imgs[i], fit: BoxFit.contain)),
                             ],
                           ),

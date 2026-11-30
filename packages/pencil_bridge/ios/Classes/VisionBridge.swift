@@ -53,8 +53,9 @@ final class VisionBridge {
         }
         let imgData = img.data
         let mskData = msk.data
+        let cpuOnly = (a["cpuOnly"] as? Bool) ?? false
         DispatchQueue.global(qos: .userInitiated).async {
-          let out = LamaBridge.fill(rgba: imgData, mask: mskData)
+          let out = LamaBridge.fill(rgba: imgData, mask: mskData, cpuOnly: cpuOnly)
           DispatchQueue.main.async { result(out) }
         }
         return

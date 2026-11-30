@@ -378,17 +378,18 @@ final class LamaBridge {
   /// Réponse : `rgba` (512 x 512 x 4), `loadMs` (chargement, 0 si déjà chargé), `runMs`, `memBeforeMB`, `memAfterMB`, `units`, ou `error`.
   /// Essai sur processeur et carte graphique (le Neural Engine a donné 4 minutes de chargement et une image fausse sur l'iPad de David,
   /// 27/11/2026) ; si le résultat est invalide, nouvel essai sur le processeur seul.
-  static func fill(rgba: Data, mask: Data) -> [String: Any] {
+  static func fill(rgba: Data, mask: Data, cpuOnly: Bool = false) -> [String: Any] {
     lock.lock()
     defer { lock.unlock() }
     let n = side * side
     guard rgba.count >= n * 4, mask.count >= n else { return fail("Image ou masque de la mauvaise taille (512 x 512 attendu).") }
     let memBefore = footprintMB()
-    let hadModel = model != nil
-    var usedUnits = "processeur et carte graphique"
+    let first: MLComputeUnits = cpuOnly ? .cpuOnly : .cpuAndGPU
+    let hadModel = model != nil && loadedUnits == first
+    var usedUnits = cpuOnly ? "processeur seul (demandé)" : "processeur et carte graphique"
     do {
-      var (data, ms) = try run(rgba: rgba, mask: mask, units: .cpuAndGPU)
-      if data == nil {
+      var (data, ms) = try run(rgba: rgba, mask: mask, units: first)
+      if data == nil && !cpuOnly {
         usedUnits = "processeur seul"
         model = nil
         (data, ms) = try run(rgba: rgba, mask: mask, units: .cpuOnly)

@@ -380,13 +380,15 @@ class VisionIter {
 
 /// Résultat d'un remplissage par LaMa : `rgba` (512 x 512 x 4) et les mesures (temps en millisecondes, mémoire de l'application en Mo).
 class VisionLama {
-  const VisionLama({this.rgba, this.loadMs = 0, this.runMs = 0, this.memBeforeMB = 0, this.memAfterMB = 0, this.error});
+  const VisionLama({this.rgba, this.loadMs = 0, this.runMs = 0, this.memBeforeMB = 0, this.memAfterMB = 0, this.units = '', this.error});
 
   final Uint8List? rgba;
   final double loadMs;
   final double runMs;
   final double memBeforeMB;
   final double memAfterMB;
+  /// Unités de calcul utilisées (texte rendu par le pont).
+  final String units;
   final String? error;
 }
 
@@ -516,11 +518,11 @@ class VisionBridge {
   }
 
   /// LaMa : remplit la zone du masque. [rgba] : 512 x 512 x 4 octets ; [mask] : 512 x 512 octets (255 = à remplir).
-  static Future<VisionLama> lamaFill(Uint8List rgba, Uint8List mask) async {
+  static Future<VisionLama> lamaFill(Uint8List rgba, Uint8List mask, {bool cpuOnly = false}) async {
     try {
       final Map<Object?, Object?>? r = await _methods.invokeMapMethod<Object?, Object?>(
         'lamaFill',
-        <String, Object?>{'rgba': rgba, 'mask': mask},
+        <String, Object?>{'rgba': rgba, 'mask': mask, 'cpuOnly': cpuOnly},
       );
       if (r == null) return const VisionLama(error: 'Pas de réponse de LaMa.');
       final Object? err = r['error'];
@@ -534,6 +536,7 @@ class VisionBridge {
         runMs: val('runMs'),
         memBeforeMB: val('memBeforeMB'),
         memAfterMB: val('memAfterMB'),
+        units: r['units']?.toString() ?? '',
       );
     } on MissingPluginException {
       return const VisionLama(error: 'LaMa indisponible (pas un iPad).');
