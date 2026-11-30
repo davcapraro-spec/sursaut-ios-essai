@@ -742,7 +742,7 @@ class _DevelopPageState extends State<DevelopPage> {
       const int n = kLamaBigSide;
       final Uint8List crop = lamaCrop(rgba, _w, _h, win.x0, win.y0, win.side, outSide: n);
       final Uint8List mask = growMask(aiWindowMask(plane, _rmPw, _rmPh, _w, _h, win, side: n), 6, side: n);
-      final VisionLama r = await VisionBridge.lamaBigFill(crop, mask, units: 'cpuAndGPU');
+      final VisionLama r = await VisionBridge.lamaBigFill(crop, mask, units: 'cpuOnly');
       if (!mounted) return;
       final Uint8List? filled = r.rgba;
       if (r.error != null || filled == null) {
