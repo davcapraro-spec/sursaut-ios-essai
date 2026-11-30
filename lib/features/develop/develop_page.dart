@@ -1294,7 +1294,15 @@ class _DevelopPageState extends State<DevelopPage> {
     final bool open = _opened.contains(id);
     return <Widget>[
       InkWell(
-        onTap: () => setState(() => open ? _opened.remove(id) : _opened.add(id)),
+        onTap: () => setState(() {
+          if (open) {
+            _opened.remove(id);
+          } else {
+            // Masques : une seule catégorie ouverte à la fois (comme Lightroom).
+            if (id.startsWith('m:')) _opened.removeWhere((String o) => o.startsWith('m:'));
+            _opened.add(id);
+          }
+        }),
         child: Padding(
           padding: const EdgeInsets.only(top: 10, bottom: 2),
           child: Row(
@@ -2886,7 +2894,6 @@ class _DevelopPageState extends State<DevelopPage> {
             padding: EdgeInsets.only(bottom: 6),
             child: Text('Tant que tous les réglages ci-dessous sont à zéro, le masque ne change rien à la photo.', style: hint),
           ),
-        _foldAllBar(<String>[for (final (String gt, List<LocalParam> _) in kLocalGroups) 'm:$gt']),
         for (final (String gt, List<LocalParam> params) in kLocalGroups)
           ..._section('m:$gt', gt, () => _maskResetKeys(params.map((LocalParam p) => p.key)), <Widget>[
             for (final LocalParam p in params)
