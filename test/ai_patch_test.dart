@@ -175,6 +175,40 @@ void main() {
     expect(matchColor(orig, mask, black)[(230 * n + 230) * 4], kColorMax.round());
   });
 
+  test('texture : une zone lisse reprend du détail de la photo ; hors zone inchangé ; null sans photo autour', () {
+    const int n = kLamaSide;
+    final Uint8List orig = Uint8List(n * n * 4);
+    for (int y = 0; y < n; y++) {
+      for (int x = 0; x < n; x++) {
+        final int v = (x + y) % 2 == 0 ? 90 : 110;
+        final int i = (y * n + x) * 4;
+        orig[i] = v;
+        orig[i + 1] = v;
+        orig[i + 2] = v;
+        orig[i + 3] = 255;
+      }
+    }
+    final Uint8List mask = Uint8List(n * n);
+    for (int y = 200; y < 260; y++) {
+      for (int x = 200; x < 260; x++) {
+        mask[y * n + x] = 255;
+      }
+    }
+    final Uint8List filled = _solid(n, n, 100, 100, 100);
+    final Uint8List? out = restoreTexture(orig, mask, filled);
+    expect(out, isNotNull);
+    final Set<int> seen = <int>{};
+    for (int y = 205; y < 255; y++) {
+      for (int x = 205; x < 255; x++) {
+        seen.add(out![(y * n + x) * 4]);
+      }
+    }
+    expect(seen.length, greaterThan(1));
+    expect(out![(10 * n + 10) * 4], 100); // hors zone : inchangé
+    final Uint8List all = Uint8List(n * n)..fillRange(0, n * n, 255);
+    expect(restoreTexture(orig, all, filled), isNull);
+  });
+
   test('fichier de retouche : les rustines sont séparées du reste et retrouvées', () {
     final AiPatch patch = <String, dynamic>{'id': 'x', 'x0': 0.1, 'y0': 0.2, 's': 0.3, 'z': 'AAAA'};
     final (List<AiPatch> got, Map<String, dynamic> rest) = splitAiPatches(<String, dynamic>{kAiPatchKey: <dynamic>[patch], 'autre': 1});

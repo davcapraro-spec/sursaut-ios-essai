@@ -166,6 +166,132 @@ Uint8List matchColor(Uint8List orig, Uint8List mask, Uint8List filled, {int side
   return out;
 }
 
+Float64List _integral(int n, double Function(int) f) {
+  final int m = n + 1;
+  final Float64List s = Float64List(m * m);
+  for (int y = 0; y < n; y++) {
+    double row = 0;
+    for (int x = 0; x < n; x++) {
+      row += f(y * n + x);
+      s[(y + 1) * m + x + 1] = s[y * m + x + 1] + row;
+    }
+  }
+  return s;
+}
+
+double _boxSum(Float64List s, int n, int x, int y, int w, int h) {
+  final int m = n + 1;
+  return s[(y + h) * m + x + w] - s[y * m + x + w] - s[(y + h) * m + x] + s[y * m + x];
+}
+
+/// Moyenne (flou en boîte, rayon [r]) d'un plan carré [n] x [n].
+Float64List _boxBlur(Float64List src, int n, int r) {
+  final Float64List tmp = Float64List(n * n);
+  final Float64List out = Float64List(n * n);
+  for (int y = 0; y < n; y++) {
+    for (int x = 0; x < n; x++) {
+      double sum = 0;
+      final int a = math.max(0, x - r), b = math.min(n - 1, x + r);
+      for (int k = a; k <= b; k++) {
+        sum += src[y * n + k];
+      }
+      tmp[y * n + x] = sum / (b - a + 1);
+    }
+  }
+  for (int y = 0; y < n; y++) {
+    final int a = math.max(0, y - r), b = math.min(n - 1, y + r);
+    for (int x = 0; x < n; x++) {
+      double sum = 0;
+      for (int k = a; k <= b; k++) {
+        sum += tmp[k * n + x];
+      }
+      out[y * n + x] = sum / (b - a + 1);
+    }
+  }
+  return out;
+}
+
+/// Remet de la vraie texture (le détail fin : luminance moins sa moyenne locale) dans la zone remplie, qui est trop lisse : des petits blocs de
+/// détail sont repris ailleurs dans la photo, hors de la zone, là où la couleur moyenne ressemble le plus à celle du bloc rempli, puis fondus
+/// entre eux. Même résultat à chaque calcul. Rend null s'il n'y a pas assez de photo autour pour en reprendre.
+Uint8List? restoreTexture(Uint8List orig, Uint8List mask, Uint8List filled, {int side = kLamaSide}) {
+  final int n = side;
+  final double sc = n / kLamaSide;
+  final int bs = (16 * sc).round().clamp(8, 32).toInt();
+  final int step = bs ~/ 2;
+  if (n < bs * 3) return null;
+  final Float64List luma = Float64List(n * n);
+  for (int i = 0; i < n * n; i++) {
+    luma[i] = 0.299 * orig[i * 4] + 0.587 * orig[i * 4 + 1] + 0.114 * orig[i * 4 + 2];
+  }
+  final Float64List low = _boxBlur(luma, n, math.max(2, (4 * sc).round()));
+  final Uint8List grown = growMask(mask, (10 * sc).round(), side: n);
+  final Float64List inMask = _integral(n, (int i) => mask[i] > 127 ? 1.0 : 0.0);
+  final Float64List inGrown = _integral(n, (int i) => grown[i] > 127 ? 1.0 : 0.0);
+  final List<Float64List> o = <Float64List>[
+    for (int c = 0; c < 3; c++) _integral(n, (int i) => orig[i * 4 + c].toDouble()),
+  ];
+  final List<Float64List> f = <Float64List>[
+    for (int c = 0; c < 3; c++) _integral(n, (int i) => filled[i * 4 + c].toDouble()),
+  ];
+  final List<int> cands = <int>[];
+  for (int y = 0; y + bs <= n; y += 4) {
+    for (int x = 0; x + bs <= n; x += 4) {
+      if (_boxSum(inGrown, n, x, y, bs, bs) == 0) cands.add(y * n + x);
+    }
+  }
+  if (cands.length < 50) return null;
+  int seed = 54321;
+  int rnd(int k) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed % k;
+  }
+  final List<double> win = <double>[for (int i = 0; i < bs; i++) math.pow(math.sin(math.pi * (i + 0.5) / bs), 2).toDouble()];
+  final Float64List acc = Float64List(n * n);
+  final Float64List wsum = Float64List(n * n);
+  final double area = (bs * bs).toDouble();
+  for (int ty = 0; ty + bs <= n; ty += step) {
+    for (int tx = 0; tx + bs <= n; tx += step) {
+      if (_boxSum(inMask, n, tx, ty, bs, bs) == 0) continue;
+      final List<double> want = <double>[for (int c = 0; c < 3; c++) _boxSum(f[c], n, tx, ty, bs, bs) / area];
+      int best = -1;
+      double bestD = 1e9;
+      for (int t = 0; t < 48; t++) {
+        final int cand = cands[rnd(cands.length)];
+        final int cx = cand % n, cy = cand ~/ n;
+        double d = 0;
+        for (int c = 0; c < 3; c++) {
+          d += (_boxSum(o[c], n, cx, cy, bs, bs) / area - want[c]).abs();
+        }
+        if (d < bestD) {
+          bestD = d;
+          best = cand;
+        }
+      }
+      if (best < 0 || bestD > 60) continue;
+      final int cx = best % n, cy = best ~/ n;
+      for (int yy = 0; yy < bs; yy++) {
+        for (int xx = 0; xx < bs; xx++) {
+          final double w = win[yy] * win[xx];
+          final int si = (cy + yy) * n + cx + xx;
+          final int ti = (ty + yy) * n + tx + xx;
+          acc[ti] += (luma[si] - low[si]) * w;
+          wsum[ti] += w;
+        }
+      }
+    }
+  }
+  final Uint8List out = Uint8List.fromList(filled);
+  for (int i = 0; i < n * n; i++) {
+    if (mask[i] <= 127 || wsum[i] < 0.05) continue;
+    final double d = (acc[i] / wsum[i]).clamp(-40.0, 40.0).toDouble();
+    for (int c = 0; c < 3; c++) {
+      out[i * 4 + c] = (out[i * 4 + c] + d).round().clamp(0, 255).toInt();
+    }
+  }
+  return out;
+}
+
 /// Remet le grain de la photo dans la zone remplie : écart-type du détail fin (luminance moins sa moyenne 3 x 3) mesuré sur la couronne
 /// autour de la zone, bruit à graine fixe (même résultat à chaque calcul), plafonné à [kGrainMax] niveaux.
 const double kGrainMax = 6;

@@ -750,7 +750,7 @@ class _DevelopPageState extends State<DevelopPage> {
       // La reconstruction part de la photo avec les suppressions déjà gardées : elles s'enchaînent sans se mélanger.
       final Uint8List base = _withPatches(rgba, _w, _h);
       final Uint8List crop = lamaCrop(base, _w, _h, win.x0, win.y0, win.side, outSide: n);
-      final Uint8List mask = growMask(aiWindowMask(plane, _rmPw, _rmPh, _w, _h, win, side: n), 6, side: n);
+      final Uint8List mask = growMask(aiWindowMask(plane, _rmPw, _rmPh, _w, _h, win, side: n), 3, side: n);
       final VisionLama r = await VisionBridge.lamaBigFill(crop, mask, units: 'cpuOnly');
       if (!mounted) return;
       final Uint8List? filled = r.rgba;
@@ -759,8 +759,8 @@ class _DevelopPageState extends State<DevelopPage> {
         return;
       }
       final AiPatch patch = makeAiPatch(
-        filled: matchGrain(crop, mask, filled, side: n),
-        alpha: featherAlpha(mask, 5, side: n),
+        filled: restoreTexture(crop, mask, filled, side: n) ?? matchGrain(crop, mask, filled, side: n),
+        alpha: featherAlpha(mask, 3, side: n),
         win: win,
         w: _w,
         h: _h,
