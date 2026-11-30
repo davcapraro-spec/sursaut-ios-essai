@@ -385,9 +385,15 @@ final class DiffusionBridge {
       let acp = alphasCumprod()
       let ratio = 1000 / nSteps
       let useDpm = scheduler == "dpm"
-      let timesteps: [Int] = useDpm
-        ? Array((0...nSteps).map { Int((Double($0) * 999.0 / Double(nSteps)).rounded()) }.reversed().dropLast())
-        : (0..<nSteps).map { ($0 * ratio) + 1 }.reversed()
+      var timesteps: [Int] = []
+      if useDpm {
+        for j in 0..<nSteps {
+          let frac = Double(nSteps - j) / Double(nSteps)
+          timesteps.append(Int((frac * 999.0).rounded()))
+        }
+      } else {
+        for j in 0..<nSteps { timesteps.append((nSteps - 1 - j) * ratio + 1) }
+      }
       var prevX0 = [Float](repeating: 0, count: 4 * 64 * 64)
       var prevLam = 0.0
       var rng = SplitMix(state: UInt64(truncatingIfNeeded: seed) &* 0x2545_F491_4F6C_DD1D &+ 12345)
