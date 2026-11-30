@@ -65,3 +65,31 @@ Uint8List lamaShowHole(Uint8List rgba, Uint8List mask) {
   }
   return out;
 }
+
+/// La fenêtre avec la zone du masque mise à zéro (noir) : c'est ainsi que LaMa d'origine reçoit l'image (image x (1 - masque)).
+Uint8List lamaBlankHole(Uint8List rgba, Uint8List mask) {
+  final Uint8List out = Uint8List.fromList(rgba);
+  for (int i = 0; i < kLamaSide * kLamaSide; i++) {
+    if (mask[i] > 127) {
+      out[i * 4] = 0;
+      out[i * 4 + 1] = 0;
+      out[i * 4 + 2] = 0;
+    }
+  }
+  return out;
+}
+
+/// Couleur moyenne (rouge, vert, bleu) des pixels de [rgba] où [region] vaut plus de 127 ; trois zéros si la région est vide.
+List<double> lamaMeanColor(Uint8List rgba, Uint8List region) {
+  double r = 0, g = 0, b = 0;
+  int n = 0;
+  for (int i = 0; i < kLamaSide * kLamaSide; i++) {
+    if (region[i] > 127) {
+      r += rgba[i * 4];
+      g += rgba[i * 4 + 1];
+      b += rgba[i * 4 + 2];
+      n++;
+    }
+  }
+  return n == 0 ? <double>[0, 0, 0] : <double>[r / n, g / n, b / n];
+}

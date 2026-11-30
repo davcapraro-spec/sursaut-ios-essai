@@ -1122,6 +1122,25 @@ void main() {
       expect(g[(256 * kLamaSide + 256) * 4], 128);
       expect(g[0], 10);
     });
+    test('le trou vidé est noir, le reste est intact', () {
+      final Uint8List img = Uint8List(kLamaSide * kLamaSide * 4)..fillRange(0, kLamaSide * kLamaSide * 4, 200);
+      final Uint8List m = lamaEllipseMask(256, 256, 20, 20);
+      final Uint8List b = lamaBlankHole(img, m);
+      final int c = (256 * kLamaSide + 256) * 4;
+      expect(<int>[b[c], b[c + 1], b[c + 2], b[c + 3]], <int>[0, 0, 0, 200]);
+      expect(b[0], 200);
+    });
+    test('la couleur moyenne d\'une région est celle de ses pixels', () {
+      final Uint8List img = Uint8List(kLamaSide * kLamaSide * 4);
+      for (int i = 0; i < kLamaSide * kLamaSide; i++) {
+        img[i * 4] = 100;
+        img[i * 4 + 1] = 150;
+        img[i * 4 + 2] = 200;
+      }
+      final Uint8List m = lamaEllipseMask(256, 256, 20, 20);
+      expect(lamaMeanColor(img, m), <double>[100, 150, 200]);
+      expect(lamaMeanColor(img, Uint8List(kLamaSide * kLamaSide)), <double>[0, 0, 0]);
+    });
   });
 
   group('Réglages de l\'appareil', () {

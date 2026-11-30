@@ -1082,10 +1082,28 @@ class _DevelopPageState extends State<DevelopPage> {
         _say(r.error ?? 'LaMa n\'a rien rendu.');
         return;
       }
+      // Variante B : le trou est mis à zéro avant le calcul (LaMa d'origine reçoit « image x (1 - masque) »).
+      final Uint8List blank = lamaBlankHole(crop, mask);
+      final VisionLama r2 = await VisionBridge.lamaFill(blank, mask);
+      if (!mounted) return;
+      final Uint8List? filledB = r2.rgba;
+      final Uint8List grown = growMask(mask, 14);
+      final Uint8List ring = Uint8List(mask.length);
+      for (int i = 0; i < ring.length; i++) {
+        if (grown[i] > 127 && mask[i] <= 127) ring[i] = 255;
+      }
+      String rgb(Uint8List px, Uint8List region) {
+        final List<double> m = lamaMeanColor(px, region);
+        return '${m[0].round()}/${m[1].round()}/${m[2].round()}';
+      }
+
+      final String colors = 'Couleur moyenne R/V/B · pourtour : ${rgb(crop, ring)} · zone avant : ${rgb(crop, mask)} · '
+          'après A : ${rgb(filled, mask)} · après B : ${filledB == null ? (r2.error ?? 'rien') : rgb(filledB, mask)}';
       final List<ui.Image> imgs = await Future.wait(<Future<ui.Image>>[
         _lamaImage(crop),
         _lamaImage(lamaShowHole(crop, mask)),
         _lamaImage(filled),
+        _lamaImage(filledB ?? blank),
       ]);
       if (!mounted) return;
       await showDialog<void>(
@@ -1102,16 +1120,18 @@ class _DevelopPageState extends State<DevelopPage> {
                   'Chargement du modèle : ${r.loadMs.round()} ms · Calcul : ${r.runMs.round()} ms · '
                   'Mémoire : ${r.memBeforeMB.round()} Mo avant, ${r.memAfterMB.round()} Mo après',
                 ),
+                const SizedBox(height: 4),
+                Text(colors, style: const TextStyle(fontSize: 12, color: Colors.white70)),
                 const SizedBox(height: 8),
                 Row(
                   children: <Widget>[
-                    for (int i = 0; i < 3; i++)
+                    for (int i = 0; i < 4; i++)
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.all(4),
                           child: Column(
                             children: <Widget>[
-                              Text(<String>['Avant', 'Zone à remplir', 'Après'][i]),
+                              Text(<String>['Avant', 'Zone à remplir', 'Après A (tel quel)', 'Après B (trou vidé)'][i], style: const TextStyle(fontSize: 12)),
                               AspectRatio(aspectRatio: 1, child: RawImage(image: imgs[i], fit: BoxFit.contain)),
                             ],
                           ),
