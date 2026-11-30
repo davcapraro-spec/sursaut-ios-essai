@@ -4,6 +4,9 @@ import 'dart:typed_data';
 /// Préparation des données pour LaMa (fenêtre 512 x 512) : découpe d'un carré de la photo ramené à 512 x 512, masque en ellipse.
 const int kLamaSide = 512;
 
+/// Côté du LaMa non compressé (800 x 800), celui du vrai outil « Supprimer (IA) ».
+const int kLamaBigSide = 800;
+
 /// Le carré (`x0`, `y0`, `side`, en pixels de la photo ; il peut dépasser : le dépassement est noir) ramené à 512 x 512 (RGBA, alpha 255),
 /// par moyenne de plusieurs points par pixel quand on réduit, interpolation bilinéaire sinon.
 Uint8List lamaCrop(Uint8List rgba, int w, int h, int x0, int y0, int side, {int outSide = kLamaSide}) {

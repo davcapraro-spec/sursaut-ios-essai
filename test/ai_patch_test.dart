@@ -116,6 +116,46 @@ void main() {
     expect(out[(230 * kLamaSide + 230) * 4], 100);
   });
 
+  test('rustine 800 : fabriquée, relue et posée comme une 512', () {
+    const int n = kLamaBigSide;
+    const int w = 400, h = 300;
+    final Uint8List photo = _solid(w, h, 10, 10, 10);
+    final Uint8List filled = _solid(n, n, 200, 100, 50);
+    final Uint8List alpha = Uint8List(n * n)..fillRange(0, n * n, 255);
+    final AiPatch patch = makeAiPatch(filled: filled, alpha: alpha, win: const AiWindow(100, 50, 160, false), w: w, h: h, id: 'g', side: n);
+    final Uint8List? px = patchPixels(patch);
+    expect(px, isNotNull);
+    expect(px!.length, n * n * 4);
+    final Uint8List out = applyAiPatches(photo, w, h, <AiPatch>[patch]);
+    final int o = (100 * w + 150) * 4;
+    expect(out[o], 200);
+    expect(out[o + 1], 100);
+    expect(out[o + 2], 50);
+    expect(out[(10 * w + 10) * 4], 10);
+  });
+
+  test('masques 800 : fenêtre, agrandissement et fondu à la bonne taille', () {
+    const int n = kLamaBigSide;
+    final Uint8List plane = Uint8List(100 * 100);
+    for (int y = 40; y < 60; y++) {
+      for (int x = 40; x < 60; x++) {
+        plane[y * 100 + x] = 255;
+      }
+    }
+    final AiWindow win = aiWindow(plane, 100, 100, 1000, 1000)!;
+    final Uint8List m = aiWindowMask(plane, 100, 100, 1000, 1000, win, side: n);
+    expect(m.length, n * n);
+    expect(m[(n ~/ 2) * n + n ~/ 2], 255);
+    final Uint8List g = growMask(m, 6, side: n);
+    expect(g.length, n * n);
+    final Uint8List a = featherAlpha(g, 5, side: n);
+    expect(a.length, n * n);
+    expect(a[(n ~/ 2) * n + n ~/ 2], 255);
+    expect(a[10 * n + 10], 0);
+    final Uint8List orig = _solid(n, n, 100, 100, 100);
+    expect(matchGrain(orig, g, orig, side: n).length, orig.length);
+  });
+
   test('fichier de retouche : les rustines sont séparées du reste et retrouvées', () {
     final AiPatch patch = <String, dynamic>{'id': 'x', 'x0': 0.1, 'y0': 0.2, 's': 0.3, 'z': 'AAAA'};
     final (List<AiPatch> got, Map<String, dynamic> rest) = splitAiPatches(<String, dynamic>{kAiPatchKey: <dynamic>[patch], 'autre': 1});

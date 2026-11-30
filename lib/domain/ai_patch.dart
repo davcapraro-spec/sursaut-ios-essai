@@ -6,7 +6,7 @@ import 'package:image/image.dart' as img;
 
 import 'lama_prep.dart';
 
-/// Rustine de « Supprimer (IA) » : une fenêtre carrée de la photo, reconstruite par LaMa (512 x 512), posée sur la photo AVANT les réglages.
+/// Rustine de « Supprimer (IA) » : une fenêtre carrée de la photo, reconstruite par LaMa (512 ou 800 de côté), posée sur la photo AVANT les réglages.
 ///
 /// Une rustine est enregistrée en proportions de l'image (elle s'applique donc à la taille d'aperçu comme à la pleine résolution) :
 /// `id`, `x0` et `y0` (coin haut gauche, parts de la largeur et de la hauteur), `s` (côté, part de la largeur), `z` (image RVBA 512 x 512,
@@ -52,23 +52,23 @@ AiWindow? aiWindow(Uint8List plane, int pw, int ph, int w, int h) {
   return AiWindow(x0, y0, side, wanted > limit * 1.02);
 }
 
-/// Masque 512 x 512 de la fenêtre (255 = à remplir), pris dans le plan de la zone.
-Uint8List aiWindowMask(Uint8List plane, int pw, int ph, int w, int h, AiWindow win) {
-  final Uint8List m = Uint8List(kLamaSide * kLamaSide);
-  for (int oy = 0; oy < kLamaSide; oy++) {
-    final int py = ((win.y0 + (oy + 0.5) * win.side / kLamaSide) / h * ph).floor().clamp(0, ph - 1).toInt();
-    for (int ox = 0; ox < kLamaSide; ox++) {
-      final int px = ((win.x0 + (ox + 0.5) * win.side / kLamaSide) / w * pw).floor().clamp(0, pw - 1).toInt();
-      if (plane[py * pw + px] > 127) m[oy * kLamaSide + ox] = 255;
+/// Masque [side] x [side] de la fenêtre (255 = à remplir), pris dans le plan de la zone.
+Uint8List aiWindowMask(Uint8List plane, int pw, int ph, int w, int h, AiWindow win, {int side = kLamaSide}) {
+  final Uint8List m = Uint8List(side * side);
+  for (int oy = 0; oy < side; oy++) {
+    final int py = ((win.y0 + (oy + 0.5) * win.side / side) / h * ph).floor().clamp(0, ph - 1).toInt();
+    for (int ox = 0; ox < side; ox++) {
+      final int px = ((win.x0 + (ox + 0.5) * win.side / side) / w * pw).floor().clamp(0, pw - 1).toInt();
+      if (plane[py * pw + px] > 127) m[oy * side + ox] = 255;
     }
   }
   return m;
 }
 
 /// Agrandit la zone de [r] pixels (le halo et le bord de l'objet partent avec lui).
-Uint8List growMask(Uint8List mask, int r) {
+Uint8List growMask(Uint8List mask, int r, {int side = kLamaSide}) {
   if (r <= 0) return Uint8List.fromList(mask);
-  const int n = kLamaSide;
+  final int n = side;
   final Uint8List tmp = Uint8List(n * n);
   final Uint8List out = Uint8List(n * n);
   for (int y = 0; y < n; y++) {
@@ -99,8 +99,8 @@ Uint8List growMask(Uint8List mask, int r) {
 }
 
 /// Fondu du bord : le masque flouté de [r] pixels (deux passages de moyenne), 0..255.
-Uint8List featherAlpha(Uint8List mask, int r) {
-  const int n = kLamaSide;
+Uint8List featherAlpha(Uint8List mask, int r, {int side = kLamaSide}) {
+  final int n = side;
   List<double> cur = <double>[for (int i = 0; i < n * n; i++) mask[i] > 127 ? 255.0 : 0.0];
   for (int pass = 0; pass < 2; pass++) {
     final List<double> a = List<double>.filled(n * n, 0);
@@ -135,10 +135,11 @@ Uint8List featherAlpha(Uint8List mask, int r) {
 /// Remet le grain de la photo dans la zone remplie : écart-type du détail fin (luminance moins sa moyenne 3 x 3) mesuré sur la couronne
 /// autour de la zone, bruit à graine fixe (même résultat à chaque calcul), plafonné à [kGrainMax] niveaux.
 const double kGrainMax = 6;
-Uint8List matchGrain(Uint8List orig, Uint8List mask, Uint8List filled) {
-  const int n = kLamaSide;
-  final Uint8List near = growMask(mask, 14);
-  final Uint8List tight = growMask(mask, 3);
+Uint8List matchGrain(Uint8List orig, Uint8List mask, Uint8List filled, {int side = kLamaSide}) {
+  final int n = side;
+  final double sc = side / kLamaSide;
+  final Uint8List near = growMask(mask, (14 * sc).round(), side: side);
+  final Uint8List tight = growMask(mask, (3 * sc).round(), side: side);
   double luma(int i) => 0.299 * orig[i * 4] + 0.587 * orig[i * 4 + 1] + 0.114 * orig[i * 4 + 2];
   double sum = 0;
   int count = 0;
@@ -176,10 +177,10 @@ Uint8List matchGrain(Uint8List orig, Uint8List mask, Uint8List filled) {
   return out;
 }
 
-/// Construit la rustine : [filled] (RVBA 512 x 512, après remise du grain), [alpha] (fondu), fenêtre [win] sur la photo [w] x [h].
-AiPatch makeAiPatch({required Uint8List filled, required Uint8List alpha, required AiWindow win, required int w, required int h, required String id}) {
+/// Construit la rustine : [filled] (RVBA [side] x [side], après remise du grain), [alpha] (fondu), fenêtre [win] sur la photo [w] x [h].
+AiPatch makeAiPatch({required Uint8List filled, required Uint8List alpha, required AiWindow win, required int w, required int h, required String id, int side = kLamaSide}) {
   final Uint8List rgba = Uint8List.fromList(filled);
-  for (int i = 0; i < kLamaSide * kLamaSide; i++) {
+  for (int i = 0; i < side * side; i++) {
     rgba[i * 4 + 3] = alpha[i];
   }
   return <String, dynamic>{
@@ -187,19 +188,20 @@ AiPatch makeAiPatch({required Uint8List filled, required Uint8List alpha, requir
     'x0': win.x0 / w,
     'y0': win.y0 / h,
     's': win.side / w,
-    'z': base64Encode(img.encodePng(img.Image.fromBytes(width: kLamaSide, height: kLamaSide, bytes: rgba.buffer, numChannels: 4))),
+    'z': base64Encode(img.encodePng(img.Image.fromBytes(width: side, height: side, bytes: rgba.buffer, numChannels: 4))),
   };
 }
 
-/// Image RVBA 512 x 512 de la rustine (null si elle est illisible).
+/// Image RVBA carrée de la rustine (512 ou 800 de côté ; null si elle est illisible).
 Uint8List? patchPixels(AiPatch p) {
   try {
     final img.Image? im = img.decodePng(base64Decode('${p['z']}'));
-    if (im == null || im.width != kLamaSide || im.height != kLamaSide) return null;
-    final Uint8List px = Uint8List(kLamaSide * kLamaSide * 4);
+    if (im == null || im.width != im.height || (im.width != kLamaSide && im.width != kLamaBigSide)) return null;
+    final int n = im.width;
+    final Uint8List px = Uint8List(n * n * 4);
     int i = 0;
-    for (int y = 0; y < kLamaSide; y++) {
-      for (int x = 0; x < kLamaSide; x++) {
+    for (int y = 0; y < n; y++) {
+      for (int x = 0; x < n; x++) {
         final img.Pixel q = im.getPixel(x, y);
         px[i++] = q.r.toInt();
         px[i++] = q.g.toInt();
@@ -223,16 +225,17 @@ Uint8List applyAiPatches(Uint8List rgba, int w, int h, List<AiPatch> patches) {
     if (px == null || fx == null || fy == null || fs == null) continue;
     final int x0 = (fx * w).round(), y0 = (fy * h).round(), side = (fs * w).round();
     if (side < 8) continue;
-    final double k = kLamaSide / side;
+    final int ps = math.sqrt(px.length / 4).round();
+    final double k = ps / side;
     for (int y = math.max(0, y0); y < math.min(h, y0 + side); y++) {
       final double v = (y - y0 + 0.5) * k - 0.5;
-      final int iy = v.floor().clamp(0, kLamaSide - 2).toInt();
+      final int iy = v.floor().clamp(0, ps - 2).toInt();
       final double ty = (v - iy).clamp(0.0, 1.0).toDouble();
       for (int x = math.max(0, x0); x < math.min(w, x0 + side); x++) {
         final double u = (x - x0 + 0.5) * k - 0.5;
-        final int ix = u.floor().clamp(0, kLamaSide - 2).toInt();
+        final int ix = u.floor().clamp(0, ps - 2).toInt();
         final double tx = (u - ix).clamp(0.0, 1.0).toDouble();
-        final int a00 = (iy * kLamaSide + ix) * 4, a10 = a00 + 4, a01 = a00 + kLamaSide * 4, a11 = a01 + 4;
+        final int a00 = (iy * ps + ix) * 4, a10 = a00 + 4, a01 = a00 + ps * 4, a11 = a01 + 4;
         double s(int c) =>
             (px[a00 + c] * (1 - tx) + px[a10 + c] * tx) * (1 - ty) + (px[a01 + c] * (1 - tx) + px[a11 + c] * tx) * ty;
         final double alpha = s(3) / 255;
