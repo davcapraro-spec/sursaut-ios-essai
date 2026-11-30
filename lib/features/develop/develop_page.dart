@@ -12,7 +12,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:pencil_bridge/pencil_bridge.dart'
-    show VisionBridge, VisionFace, VisionFaces, VisionLama, VisionMaskResult, VisionParts, VisionSam;
+    show VisionBridge, VisionDiffusion, VisionFace, VisionFaces, VisionLama, VisionMaskResult, VisionParts, VisionSam;
 import 'package:share_plus/share_plus.dart';
 
 import '../../engine/engine.dart';
@@ -831,6 +831,181 @@ class _DevelopPageState extends State<DevelopPage> {
     await _reopenPhoto();
   }
 
+  bool _diffBusy = false;
+
+  /// ESSAI diffusion : Stable Diffusion « Inpainting » (Core ML 6 bits, ≈ 958 Mo, fenêtre 512 x 512) sur la zone peinte, pour comparer
+  /// avec LaMa (temps, mémoire, qualité) et voir plusieurs variantes (une graine différente à chaque génération). Ne change rien à la photo.
+  Future<void> _diffusionTest() async {
+    final Uint8List? rgba = _srcRgba;
+    final Uint8List? plane = _rmPlane;
+    if (rgba == null || plane == null || !_rmHas || _w == 0 || _h == 0) {
+      _say('Peignez d\'abord la zone à remplir.');
+      return;
+    }
+    if (_diffBusy) return;
+    setState(() => _diffBusy = true);
+    final List<ui.Image> shown = <ui.Image>[];
+    try {
+      if (!await VisionBridge.diffusionPresent()) {
+        _say('Téléchargement du modèle de diffusion (≈ 958 Mo, Wi-Fi conseillé)… patientez, ne quittez pas l\'application.');
+        final String? e = await VisionBridge.diffusionDownload();
+        if (e != null) {
+          _say(e);
+          return;
+        }
+      }
+      final AiWindow? win = aiWindow(plane, _rmPw, _rmPh, _w, _h);
+      if (win == null) {
+        _say('Peignez d\'abord la zone à remplir.');
+        return;
+      }
+      const int n = 512;
+      final Uint8List base = _withPatches(rgba, _w, _h);
+      final Uint8List crop = lamaCrop(base, _w, _h, win.x0, win.y0, win.side, outSide: n);
+      final Uint8List mask = growMask(aiWindowMask(plane, _rmPw, _rmPh, _w, _h, win, side: n), 2, side: n);
+      final Uint8List alpha = featherAlpha(mask, 2, side: n);
+      Future<ui.Image> toImage(Uint8List px) {
+        final Completer<ui.Image> c = Completer<ui.Image>();
+        ui.decodeImageFromPixels(px, n, n, ui.PixelFormat.rgba8888, c.complete);
+        return c.future;
+      }
+
+      final ui.Image before = await toImage(lamaShowHole(crop, mask, side: n));
+      shown.add(before);
+      final List<ui.Image> results = <ui.Image>[];
+      final List<String> captions = <String>[];
+      final TextEditingController promptCtl = TextEditingController(text: 'plain clean background, natural texture, seamless');
+      final TextEditingController negCtl = TextEditingController(text: 'person, people, face, text, watermark, blurry, object, logo');
+      int steps = 25;
+      double guidance = 5.0;
+      int seed = 1;
+      bool busy = false;
+      String info = 'Appuyez sur « Générer » : chaque appui donne une nouvelle variante (graine suivante).';
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext context) => StatefulBuilder(
+          builder: (BuildContext context, StateSetter setLocal) {
+            Future<void> generate() async {
+              if (busy) return;
+              setLocal(() {
+                busy = true;
+                info = 'Diffusion en cours (graine $seed)… plusieurs dizaines de secondes, patientez.';
+              });
+              final VisionDiffusion r = await VisionBridge.diffusionGenerate(
+                crop,
+                mask,
+                prompt: promptCtl.text,
+                negative: negCtl.text,
+                steps: steps,
+                guidance: guidance,
+                seed: seed,
+              );
+              ui.Image? img;
+              final Uint8List? out = r.rgba;
+              if (out != null) {
+                final Uint8List comp = Uint8List(n * n * 4);
+                for (int i = 0; i < n * n; i++) {
+                  final int a = alpha[i];
+                  for (int c = 0; c < 3; c++) {
+                    comp[i * 4 + c] = ((crop[i * 4 + c] * (255 - a) + out[i * 4 + c] * a) / 255).round();
+                  }
+                  comp[i * 4 + 3] = 255;
+                }
+                img = await toImage(comp);
+              }
+              if (!context.mounted) {
+                img?.dispose();
+                return;
+              }
+              setLocal(() {
+                busy = false;
+                if (img != null) {
+                  results.add(img);
+                  captions.add('Graine $seed · $steps pas · échelle ${guidance.toStringAsFixed(1)}\n${r.report}');
+                  seed++;
+                  info = 'Terminé : ${(r.totalMs / 1000).toStringAsFixed(1)} s, mémoire au pic ${r.peakMB.round()} Mo.';
+                } else {
+                  info = r.error ?? 'La diffusion n\'a rien rendu.';
+                }
+              });
+            }
+
+            return AlertDialog(
+              title: const Text('Essai diffusion (Stable Diffusion Inpainting)'),
+              content: SizedBox(
+                width: 1000,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(info, style: const TextStyle(fontSize: 12)),
+                      const SizedBox(height: 6),
+                      TextField(controller: promptCtl, decoration: const InputDecoration(labelText: 'Texte (anglais)', isDense: true)),
+                      const SizedBox(height: 6),
+                      TextField(controller: negCtl, decoration: const InputDecoration(labelText: 'À éviter (anglais)', isDense: true)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          const Text('Pas :', style: TextStyle(fontSize: 12)),
+                          for (final int v in <int>[15, 25, 35])
+                            ChoiceChip(label: Text('$v'), selected: steps == v, onSelected: busy ? null : (_) => setLocal(() => steps = v)),
+                          const Text('Échelle :', style: TextStyle(fontSize: 12)),
+                          for (final double v in <double>[3.0, 5.0, 7.5])
+                            ChoiceChip(label: Text('$v'), selected: guidance == v, onSelected: busy ? null : (_) => setLocal(() => guidance = v)),
+                          FilledButton(onPressed: busy ? null : generate, child: Text(busy ? 'Calcul…' : 'Générer')),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: <Widget>[
+                          SizedBox(
+                            width: 300,
+                            child: Column(
+                              children: <Widget>[
+                                const Text('Avant (zone en gris)', style: TextStyle(fontSize: 11)),
+                                AspectRatio(aspectRatio: 1, child: RawImage(image: before, fit: BoxFit.contain)),
+                              ],
+                            ),
+                          ),
+                          for (int i = 0; i < results.length; i++)
+                            SizedBox(
+                              width: 300,
+                              child: Column(
+                                children: <Widget>[
+                                  Text(captions[i], style: const TextStyle(fontSize: 10, color: Colors.white70)),
+                                  AspectRatio(aspectRatio: 1, child: RawImage(image: results[i], fit: BoxFit.contain)),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: <Widget>[TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Fermer'))],
+            );
+          },
+        ),
+      );
+      shown.addAll(results);
+      promptCtl.dispose();
+      negCtl.dispose();
+    } finally {
+      for (final ui.Image i in shown) {
+        i.dispose();
+      }
+      if (mounted) setState(() => _diffBusy = false);
+    }
+  }
+
   /// Supprimer, mode « Objet (IA) » : le panneau de gauche.
   List<Widget> _removeAiPanel(bool ready) {
     final bool hasZone = _rmHas && _rmPlane != null;
@@ -924,6 +1099,11 @@ class _DevelopPageState extends State<DevelopPage> {
       ],
       const SizedBox(height: 6),
       OutlinedButton(onPressed: hasZone || hasResult ? () => unawaited(_rmCancel()) : null, child: const Text('Effacer la zone')),
+      const SizedBox(height: 6),
+      OutlinedButton(
+        onPressed: hasZone && !hasResult && !_rmBusy && !_diffBusy ? _diffusionTest : null,
+        child: Text(_diffBusy ? 'Diffusion…' : 'Essai diffusion'),
+      ),
       if (_patches.isNotEmpty) ...<Widget>[
         const SizedBox(height: 10),
         Text(

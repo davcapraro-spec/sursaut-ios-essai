@@ -394,6 +394,18 @@ class VisionLama {
   final String? error;
 }
 
+/// Résultat d'un essai de diffusion (Stable Diffusion inpainting, 512 x 512).
+class VisionDiffusion {
+  const VisionDiffusion({this.rgba, this.report = '', this.totalMs = 0, this.peakMB = 0, this.error});
+
+  final Uint8List? rgba;
+  /// Temps de chaque étape et mémoire, en clair.
+  final String report;
+  final double totalMs;
+  final double peakMB;
+  final String? error;
+}
+
 /// Détourage par Vision (Apple) : sujet principal ou personnes, sans fichier de modèle (iPadOS 17 ou plus).
 class VisionBridge {
   VisionBridge._();
@@ -551,6 +563,70 @@ class VisionBridge {
       return const VisionLama(error: 'LaMa 800 indisponible (pas un iPad).');
     } on PlatformException catch (e) {
       return VisionLama(error: e.message ?? e.code);
+    }
+  }
+
+  /// ESSAI diffusion : le modèle (≈ 958 Mo) est-il là ?
+  static Future<bool> diffusionPresent() async {
+    try {
+      final Map<Object?, Object?>? r = await _methods.invokeMapMethod<Object?, Object?>('diffusionStatus');
+      return r != null && r['present'] == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// ESSAI diffusion : télécharge le modèle (≈ 958 Mo). Rend un message d'erreur, ou null si tout va bien.
+  static Future<String?> diffusionDownload() async {
+    try {
+      final Map<Object?, Object?>? r = await _methods.invokeMapMethod<Object?, Object?>('diffusionDownload');
+      if (r == null) return 'Pas de réponse du téléchargement.';
+      return r['error']?.toString();
+    } on MissingPluginException {
+      return 'Diffusion indisponible (pas un iPad).';
+    } on PlatformException catch (e) {
+      return e.message ?? e.code;
+    }
+  }
+
+  /// ESSAI diffusion : remplit la zone du masque. [rgba] : 512 x 512 x 4 ; [mask] : 512 x 512 (255 = à remplir).
+  static Future<VisionDiffusion> diffusionGenerate(
+    Uint8List rgba,
+    Uint8List mask, {
+    String prompt = '',
+    String negative = '',
+    int steps = 25,
+    double guidance = 5.0,
+    int seed = 1,
+    String units = 'cpuAndGPU',
+  }) async {
+    try {
+      final Map<Object?, Object?>? r = await _methods.invokeMapMethod<Object?, Object?>(
+        'diffusionGenerate',
+        <String, Object?>{
+          'rgba': rgba,
+          'mask': mask,
+          'prompt': prompt,
+          'negative': negative,
+          'steps': steps,
+          'guidance': guidance,
+          'seed': seed,
+          'units': units,
+        },
+      );
+      if (r == null) return const VisionDiffusion(error: 'Pas de réponse de la diffusion.');
+      final Object? err = r['error'];
+      if (err != null) return VisionDiffusion(error: err.toString());
+      final Object? out = r['rgba'];
+      if (out is! Uint8List || out.length < 512 * 512 * 4) return const VisionDiffusion(error: 'Réponse de la diffusion illisible.');
+      double val(String k) => (r[k] is num) ? (r[k]! as num).toDouble() : 0;
+      return VisionDiffusion(rgba: out, report: r['report']?.toString() ?? '', totalMs: val('totalMs'), peakMB: val('peakMB'));
+    } on MissingPluginException {
+      return const VisionDiffusion(error: 'Diffusion indisponible (pas un iPad).');
+    } on PlatformException catch (e) {
+      return VisionDiffusion(error: e.message ?? e.code);
     }
   }
 
