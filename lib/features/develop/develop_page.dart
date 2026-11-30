@@ -160,6 +160,7 @@ class _DevelopPageState extends State<DevelopPage> {
   Set<int> _selFaces = <int>{}; // personnes cochées (indices dans `_faces`)
   Set<String> _selParts = <String>{}; // parties cochées : person | skin | eyes | … | hair | clothes | bodyskin
   bool _maskCardOpen = true; // carte « Masque » sur la photo : dépliée ou réduite à une pastille
+  bool _maskCreateOpen = false; // fenêtre « Créer un masque » ouverte
   final Set<String> _opened = <String>{}; // catégories de réglages dépliées (repliées par défaut) : « b:… » Basique, « m:… » Masques, « d:… » Détail
   bool? _maskShapeOpen; // section « Forme du masque » : ouverte ou fermée à la main (null = automatique)
   bool _maskZone = false; // « Voir la zone du masque » : la photo montre la zone en rouge, sans les réglages
@@ -1544,6 +1545,7 @@ class _DevelopPageState extends State<DevelopPage> {
       if (t != 'spots' && _removeAi) _rmExit();
       _tool = t;
       if (t == 'masks' || t == 'spots') _split = false;
+      _maskCreateOpen = false;
       if (t != 'masks') {
         _maskDraw = null;
         _maskAttach = false;
@@ -3655,6 +3657,68 @@ class _DevelopPageState extends State<DevelopPage> {
         ),
       );
 
+  /// Fenêtre « Créer un masque » (comme Lightroom) : une ligne par façon de créer un masque ; la pastille ambre marque celles qui utilisent l'IA.
+  Widget _createMaskPanel() {
+    Widget row(String v, IconData icon, String label, {bool ai = false}) => Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Material(
+            color: Colors.white10,
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _aiBusy
+                  ? null
+                  : () {
+                      setState(() => _maskCreateOpen = false);
+                      _cardNew(v);
+                    },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+                child: Row(
+                  children: <Widget>[
+                    Icon(icon, size: 20, color: Colors.white70),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(label, style: const TextStyle(fontSize: 15))),
+                    if (ai)
+                      const Icon(Icons.circle, size: 8, color: Color(0xFFF2A33A), semanticLabel: 'Utilise l\'IA'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+    return Container(
+      width: 290,
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xF21E1E21),
+        border: Border.all(color: Colors.white24),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          const Padding(
+            padding: EdgeInsets.only(left: 4, bottom: 2),
+            child: Text('Créer un masque', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          ),
+          row('sam', Icons.touch_app_outlined, 'Objet au toucher', ai: true),
+          row('subject', Icons.person_outline, kAiNames['subject']!, ai: true),
+          row('background', Icons.landscape_outlined, kAiNames['background']!, ai: true),
+          row('person', Icons.groups_outlined, kAiNames['person']!, ai: true),
+          const SizedBox(height: 8),
+          row(kBrush, _kindIcon(kBrush), _kindShort[kBrush]!),
+          row(kLinear, _kindIcon(kLinear), _kindShort[kLinear]!),
+          row(kRadial, _kindIcon(kRadial), _kindShort[kRadial]!),
+          const SizedBox(height: 8),
+          row(kColor, _kindIcon(kColor), _kindShort[kColor]!),
+          row(kLuminance, _kindIcon(kLuminance), _kindShort[kLuminance]!),
+        ],
+      ),
+    );
+  }
+
   Widget _maskCard() {
     if (!_maskCardOpen) {
       return Material(
@@ -3694,12 +3758,10 @@ class _DevelopPageState extends State<DevelopPage> {
             ],
           ),
           const SizedBox(height: 4),
-          PopupMenuButton<String>(
-            tooltip: 'Nouveau masque',
-            enabled: !_aiBusy,
-            onSelected: _cardNew,
-            itemBuilder: (BuildContext context) => _cardItems(withAi: true),
-            child: _cardButton('Nouveau masque', Icons.add, primary: true),
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: _aiBusy ? null : () => setState(() => _maskCreateOpen = !_maskCreateOpen),
+            child: _cardButton('Nouveau masque', _maskCreateOpen ? Icons.close : Icons.add, primary: true),
           ),
           if (sel != null) ...<Widget>[
             const SizedBox(height: 6),
@@ -3753,6 +3815,7 @@ class _DevelopPageState extends State<DevelopPage> {
                   ? HistogramView(data: _hist, luminosity: _histLum, onMode: _setHistMode, onHide: () => _setHistVisible(false))
                   : HistogramChip(onShow: () => _setHistVisible(true)),
               if (_tool == 'masks') ...<Widget>[const SizedBox(height: 8), _maskCard()],
+              if (_tool == 'masks' && _maskCardOpen && _maskCreateOpen) ...<Widget>[const SizedBox(height: 8), _createMaskPanel()],
             ],
           ),
         ),
