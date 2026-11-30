@@ -750,7 +750,7 @@ class _DevelopPageState extends State<DevelopPage> {
         return;
       }
       final AiPatch patch = makeAiPatch(
-        filled: matchGrain(crop, mask, matchColor(crop, mask, filled, side: n), side: n),
+        filled: matchGrain(crop, mask, filled, side: n),
         alpha: featherAlpha(mask, 5, side: n),
         win: win,
         w: _w,
