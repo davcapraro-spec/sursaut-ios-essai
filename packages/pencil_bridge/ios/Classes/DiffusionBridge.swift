@@ -15,6 +15,7 @@ import Foundation
 ///  - VAEDecoder : `z` Float16 [1,4,64,64] -> `image` Float32 [1,3,512,512]
 /// Non vérifié : l'ordre des canaux de `sample` (image, masque, image masquée : celui de diffusers) et le contenu des 8 canaux du VAEEncoder
 /// (moyenne puis écart : on prend les 4 premiers).
+@available(iOS 16.0, *)
 final class DiffusionBridge {
   static let side = 512
   private static let repo = "https://huggingface.co/LocalMuseAI/coreml-cyberrealistic-v8-inpaint-6bit/resolve/main/"

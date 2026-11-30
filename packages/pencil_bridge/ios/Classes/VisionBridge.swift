@@ -32,11 +32,19 @@ final class VisionBridge {
         }
         return
       }
+      if call.method == "diffusionStatus" || call.method == "diffusionDownload" || call.method == "diffusionGenerate" {
+        guard #available(iOS 16.0, *) else {
+          result(["error": "La diffusion demande iPadOS 16 ou plus."])
+          return
+        }
+      }
       if call.method == "diffusionStatus" {
+        guard #available(iOS 16.0, *) else { return }
         result(DiffusionBridge.status())
         return
       }
       if call.method == "diffusionDownload" {
+        guard #available(iOS 16.0, *) else { return }
         DispatchQueue.global(qos: .userInitiated).async {
           let out = DiffusionBridge.download()
           DispatchQueue.main.async { result(out) }
@@ -44,6 +52,7 @@ final class VisionBridge {
         return
       }
       if call.method == "diffusionGenerate" {
+        guard #available(iOS 16.0, *) else { return }
         guard let a = call.arguments as? [String: Any],
           let img = a["rgba"] as? FlutterStandardTypedData,
           let msk = a["mask"] as? FlutterStandardTypedData
