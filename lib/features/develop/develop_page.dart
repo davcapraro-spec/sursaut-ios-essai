@@ -633,11 +633,17 @@ class _DevelopPageState extends State<DevelopPage> {
   Future<void> _rmStroke(List<List<double>> pts) async {
     if (pts.isEmpty || _rmBusy) return;
     if (_rmPending != null) {
-      setState(() {
-        _rmPending = null;
-        _rmShowBefore = false;
-      });
-      unawaited(_reopenPhoto());
+      if (_rmErase) {
+        // Gomme : on retouche la zone du résultat en attente, qui est donc recalculée.
+        setState(() {
+          _rmPending = null;
+          _rmShowBefore = false;
+        });
+        unawaited(_reopenPhoto());
+      } else {
+        // Nouvelle zone peinte : le résultat en attente est gardé comme une suppression à part, la nouvelle zone est indépendante.
+        _rmKeep();
+      }
     }
     _rmAlloc();
     final Uint8List plane = _rmPlane!;
@@ -741,7 +747,9 @@ class _DevelopPageState extends State<DevelopPage> {
       }
       _say('LaMa reconstruit le fond…');
       const int n = kLamaBigSide;
-      final Uint8List crop = lamaCrop(rgba, _w, _h, win.x0, win.y0, win.side, outSide: n);
+      // La reconstruction part de la photo avec les suppressions déjà gardées : elles s'enchaînent sans se mélanger.
+      final Uint8List base = _withPatches(rgba, _w, _h);
+      final Uint8List crop = lamaCrop(base, _w, _h, win.x0, win.y0, win.side, outSide: n);
       final Uint8List mask = growMask(aiWindowMask(plane, _rmPw, _rmPh, _w, _h, win, side: n), 6, side: n);
       final VisionLama r = await VisionBridge.lamaBigFill(crop, mask, units: 'cpuOnly');
       if (!mounted) return;
@@ -2229,11 +2237,8 @@ class _DevelopPageState extends State<DevelopPage> {
   Future<void> _samTapped(double fx, double fy) async {
     if (_aiBusy || !_samOn || _rmBusy) return;
     if (_removeAi && _rmPending != null) {
-      setState(() {
-        _rmPending = null;
-        _rmShowBefore = false;
-      });
-      await _reopenPhoto();
+      // Nouvel objet touché : le résultat en attente est gardé comme une suppression à part, le nouvel objet est indépendant.
+      _rmKeep();
     }
     final List<double>? c = _samCrop;
     if (c != null && (fx < c[0] || fx > c[2] || fy < c[1] || fy > c[3])) {
