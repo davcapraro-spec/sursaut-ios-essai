@@ -156,6 +156,25 @@ void main() {
     expect(matchGrain(orig, g, orig, side: n).length, orig.length);
   });
 
+  test('couleur : le remplissage est recalé sur la couronne, avec un plafond', () {
+    const int n = kLamaSide;
+    final Uint8List orig = _solid(n, n, 120, 100, 90);
+    final Uint8List mask = Uint8List(n * n);
+    for (int y = 200; y < 260; y++) {
+      for (int x = 200; x < 260; x++) {
+        mask[y * n + x] = 255;
+      }
+    }
+    final Uint8List dark = _solid(n, n, 110, 90, 80);
+    final Uint8List out = matchColor(orig, mask, dark);
+    expect(out[(230 * n + 230) * 4], 120);
+    expect(out[(230 * n + 230) * 4 + 1], 100);
+    expect(out[(230 * n + 230) * 4 + 2], 90);
+    expect(out[(10 * n + 10) * 4], 110); // hors zone : inchangé
+    final Uint8List black = _solid(n, n, 0, 0, 0);
+    expect(matchColor(orig, mask, black)[(230 * n + 230) * 4], kColorMax.round());
+  });
+
   test('fichier de retouche : les rustines sont séparées du reste et retrouvées', () {
     final AiPatch patch = <String, dynamic>{'id': 'x', 'x0': 0.1, 'y0': 0.2, 's': 0.3, 'z': 'AAAA'};
     final (List<AiPatch> got, Map<String, dynamic> rest) = splitAiPatches(<String, dynamic>{kAiPatchKey: <dynamic>[patch], 'autre': 1});

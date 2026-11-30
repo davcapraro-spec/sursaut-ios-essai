@@ -132,6 +132,40 @@ Uint8List featherAlpha(Uint8List mask, int r, {int side = kLamaSide}) {
   return Uint8List.fromList(<int>[for (final double v in cur) v.round().clamp(0, 255).toInt()]);
 }
 
+/// Écart de couleur maximal (en niveaux) que [matchColor] corrige.
+const double kColorMax = 24;
+
+/// Recale la couleur moyenne de la zone remplie sur celle de la couronne de la photo autour de la zone (le remplissage de LaMa tire
+/// parfois vers le sombre ou le froid). La couronne commence un peu après le bord de la zone, pour ne pas prendre le bord de l'objet
+/// ni son ombre. Écart plafonné à [kColorMax] niveaux par couleur ; rend une copie de [filled] (inchangée si la couronne est trop petite).
+Uint8List matchColor(Uint8List orig, Uint8List mask, Uint8List filled, {int side = kLamaSide}) {
+  final double sc = side / kLamaSide;
+  final Uint8List near = growMask(mask, (30 * sc).round(), side: side);
+  final Uint8List tight = growMask(mask, (6 * sc).round(), side: side);
+  final Uint8List ring = Uint8List(side * side);
+  int count = 0;
+  for (int i = 0; i < side * side; i++) {
+    if (near[i] > 0 && tight[i] == 0) {
+      ring[i] = 255;
+      count++;
+    }
+  }
+  final Uint8List out = Uint8List.fromList(filled);
+  if (count < 200) return out;
+  final List<double> want = lamaMeanColor(orig, ring, side: side);
+  final List<double> have = lamaMeanColor(filled, mask, side: side);
+  final List<double> d = <double>[
+    for (int c = 0; c < 3; c++) (want[c] - have[c]).clamp(-kColorMax, kColorMax).toDouble(),
+  ];
+  for (int i = 0; i < side * side; i++) {
+    if (mask[i] <= 127) continue;
+    for (int c = 0; c < 3; c++) {
+      out[i * 4 + c] = (out[i * 4 + c] + d[c]).round().clamp(0, 255).toInt();
+    }
+  }
+  return out;
+}
+
 /// Remet le grain de la photo dans la zone remplie : écart-type du détail fin (luminance moins sa moyenne 3 x 3) mesuré sur la couronne
 /// autour de la zone, bruit à graine fixe (même résultat à chaque calcul), plafonné à [kGrainMax] niveaux.
 const double kGrainMax = 6;
