@@ -881,7 +881,9 @@ class _DevelopPageState extends State<DevelopPage> {
       final List<String> captions = <String>[];
       final TextEditingController promptCtl = TextEditingController(text: 'plain clean background, natural texture, seamless');
       final TextEditingController negCtl = TextEditingController(text: 'person, people, face, text, watermark, blurry, object, logo');
-      int steps = 25;
+      int steps = 15;
+      String scheduler = 'dpm';
+      String units = 'cpuAndGPU';
       double guidance = 5.0;
       int seed = 1;
       bool busy = false;
@@ -936,6 +938,8 @@ class _DevelopPageState extends State<DevelopPage> {
                   steps: steps,
                   guidance: guidance,
                   seed: seed,
+                  units: units,
+                  scheduler: scheduler,
                 );
               } finally {
                 tick.cancel();
@@ -961,7 +965,7 @@ class _DevelopPageState extends State<DevelopPage> {
                 busy = false;
                 if (img != null) {
                   results.add(img);
-                  captions.add('Graine $seed · $steps pas · échelle ${guidance.toStringAsFixed(1)}\n${r.report}');
+                  captions.add('Graine $seed · $steps pas · ${scheduler == 'dpm' ? 'DPM++' : 'DDIM'} · échelle ${guidance.toStringAsFixed(1)}\n${r.report}');
                   seed++;
                   info = 'Terminé : ${(r.totalMs / 1000).toStringAsFixed(1)} s, mémoire au pic ${r.peakMB.round()} Mo.';
                 } else {
@@ -1003,6 +1007,19 @@ class _DevelopPageState extends State<DevelopPage> {
                           for (final double v in <double>[3.0, 5.0, 7.5])
                             ChoiceChip(label: Text('$v'), selected: guidance == v, onSelected: busy ? null : (_) => setLocal(() => guidance = v)),
                           FilledButton(onPressed: busy ? null : generate, child: Text(busy ? 'Calcul…' : 'Générer')),
+                        ],
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          const Text('Planificateur :', style: TextStyle(fontSize: 12)),
+                          ChoiceChip(label: const Text('DPM-Solver++'), selected: scheduler == 'dpm', onSelected: busy ? null : (_) => setLocal(() => scheduler = 'dpm')),
+                          ChoiceChip(label: const Text('DDIM'), selected: scheduler == 'ddim', onSelected: busy ? null : (_) => setLocal(() => scheduler = 'ddim')),
+                          const Text('Calcul :', style: TextStyle(fontSize: 12)),
+                          ChoiceChip(label: const Text('Carte graphique + processeur'), selected: units == 'cpuAndGPU', onSelected: busy ? null : (_) => setLocal(() => units = 'cpuAndGPU')),
+                          ChoiceChip(label: const Text('Neural Engine (essai)'), selected: units == 'all', onSelected: busy ? null : (_) => setLocal(() => units = 'all')),
                         ],
                       ),
                       const SizedBox(height: 8),

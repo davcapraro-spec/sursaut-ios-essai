@@ -68,9 +68,10 @@ final class VisionBridge {
         let guidance = (a["guidance"] as? Double) ?? 5.0
         let seed = (a["seed"] as? Int) ?? 1
         let units = (a["units"] as? String) ?? "cpuAndGPU"
+        let scheduler = (a["scheduler"] as? String) ?? "ddim"
         DispatchQueue.global(qos: .userInitiated).async {
           let out = DiffusionBridge.generate(
-            rgba: imgData, mask: mskData, prompt: prompt, negative: negative, steps: steps, guidance: guidance, seed: seed, units: units)
+            rgba: imgData, mask: mskData, prompt: prompt, negative: negative, steps: steps, guidance: guidance, seed: seed, units: units, scheduler: scheduler)
           DispatchQueue.main.async { result(out) }
         }
         return

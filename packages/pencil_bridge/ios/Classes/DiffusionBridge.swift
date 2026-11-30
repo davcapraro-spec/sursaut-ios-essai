@@ -280,7 +280,7 @@ final class DiffusionBridge {
   // MARK: - Génération
 
   /// `rgba` : 512 x 512 x 4 ; `mask` : 512 x 512 (255 = zone à remplir). Rend `rgba` (512 x 512 x 4) et un `report` lisible.
-  static func generate(rgba: Data, mask: Data, prompt: String, negative: String, steps: Int, guidance: Double, seed: Int, units: String) -> [String: Any] {
+  static func generate(rgba: Data, mask: Data, prompt: String, negative: String, steps: Int, guidance: Double, seed: Int, units: String, scheduler: String) -> [String: Any] {
     lock.lock()
     defer { lock.unlock() }
     let n = side
@@ -384,7 +384,12 @@ final class DiffusionBridge {
       samplePeak()
       let acp = alphasCumprod()
       let ratio = 1000 / nSteps
-      let timesteps: [Int] = (0..<nSteps).map { ($0 * ratio) + 1 }.reversed()
+      let useDpm = scheduler == "dpm"
+      let timesteps: [Int] = useDpm
+        ? Array((0...nSteps).map { Int((Double($0) * 999.0 / Double(nSteps)).rounded()) }.reversed().dropLast())
+        : (0..<nSteps).map { ($0 * ratio) + 1 }.reversed()
+      var prevX0 = [Float](repeating: 0, count: 4 * 64 * 64)
+      var prevLam = 0.0
       var rng = SplitMix(state: UInt64(truncatingIfNeeded: seed) &* 0x2545_F491_4F6C_DD1D &+ 12345)
       let plane = 64 * 64
       var latents = [Float](repeating: 0, count: 4 * plane)
@@ -417,25 +422,61 @@ final class DiffusionBridge {
         }
         tp[0] = Float16(Float(t))
         tp[1] = Float16(Float(t))
-        let out = try unet.prediction(from: MLDictionaryFeatureProvider(dictionary: [
-          "sample": MLFeatureValue(multiArray: sample),
-          "timestep": MLFeatureValue(multiArray: tsArr),
-          "encoder_hidden_states": MLFeatureValue(multiArray: hiddenArr),
-        ]))
-        guard let np = firstArray(out, preferred: "noise_pred") else { throw NSError(domain: "Diffusion", code: 6, userInfo: [NSLocalizedDescriptionKey: "Le réseau principal n'a rien rendu."]) }
-        let eps = readAll(np)  // [2 * 4 * 64 * 64]
+        let eps: [Float] = try autoreleasepool {
+          let out = try unet.prediction(from: MLDictionaryFeatureProvider(dictionary: [
+            "sample": MLFeatureValue(multiArray: sample),
+            "timestep": MLFeatureValue(multiArray: tsArr),
+            "encoder_hidden_states": MLFeatureValue(multiArray: hiddenArr),
+          ]))
+          guard let np = firstArray(out, preferred: "noise_pred") else { throw NSError(domain: "Diffusion", code: 6, userInfo: [NSLocalizedDescriptionKey: "Le réseau principal n'a rien rendu."]) }
+          return readAll(np)  // [2 * 4 * 64 * 64]
+        }
         if eps.count < 2 * 4 * plane { throw NSError(domain: "Diffusion", code: 7, userInfo: [NSLocalizedDescriptionKey: "Sortie du réseau principal de taille inattendue (\(eps.count))."]) }
         let aT = acp[t]
-        let prevT = t - ratio
-        let aPrev = prevT >= 0 ? acp[prevT] : acp[0]
-        let sqrtA = Float(aT.squareRoot())
-        let sqrt1A = Float((1 - aT).squareRoot())
-        let sqrtAP = Float(aPrev.squareRoot())
-        let sqrt1AP = Float((1 - aPrev).squareRoot())
-        for i in 0..<(4 * plane) {
-          let e = eps[i] + g * (eps[4 * plane + i] - eps[i])  // sans texte + échelle * (avec texte - sans texte)
-          let x0 = (latents[i] - sqrt1A * e) / sqrtA
-          latents[i] = sqrtAP * x0 + sqrt1AP * e
+        if useDpm {
+          // DPM-Solver++ (2M), sans pas de Karras : x0 estimé, puis pas d'ordre 1 (premier pas) ou 2.
+          let alphaT = aT.squareRoot()
+          let sigmaT = (1 - aT).squareRoot()
+          let lamT = log(alphaT) - log(sigmaT)
+          var x0 = [Float](repeating: 0, count: 4 * plane)
+          for i in 0..<(4 * plane) {
+            let e = eps[i] + g * (eps[4 * plane + i] - eps[i])
+            x0[i] = (latents[i] - Float(sigmaT) * e) / Float(alphaT)
+          }
+          if k == nSteps - 1 {
+            latents = x0
+          } else {
+            let aN = acp[timesteps[k + 1]]
+            let alphaN = aN.squareRoot()
+            let sigmaN = (1 - aN).squareRoot()
+            let lamN = log(alphaN) - log(sigmaN)
+            let h = lamN - lamT
+            let coefX = Float(sigmaN / sigmaT)
+            let phi = Float(alphaN * (exp(-h) - 1))
+            if k == 0 {
+              for i in 0..<(4 * plane) { latents[i] = coefX * latents[i] - phi * x0[i] }
+            } else {
+              let r = Float((lamT - prevLam) / h)
+              for i in 0..<(4 * plane) {
+                let d1 = (x0[i] - prevX0[i]) / r
+                latents[i] = coefX * latents[i] - phi * x0[i] - 0.5 * phi * d1
+              }
+            }
+          }
+          prevX0 = x0
+          prevLam = lamT
+        } else {
+          let prevT = t - ratio
+          let aPrev = prevT >= 0 ? acp[prevT] : acp[0]
+          let sqrtA = Float(aT.squareRoot())
+          let sqrt1A = Float((1 - aT).squareRoot())
+          let sqrtAP = Float(aPrev.squareRoot())
+          let sqrt1AP = Float((1 - aPrev).squareRoot())
+          for i in 0..<(4 * plane) {
+            let e = eps[i] + g * (eps[4 * plane + i] - eps[i])  // sans texte + échelle * (avec texte - sans texte)
+            let x0 = (latents[i] - sqrt1A * e) / sqrtA
+            latents[i] = sqrtAP * x0 + sqrt1AP * e
+          }
         }
         if k == 0 { firstStepMs = ms(stepStart) }
         samplePeak()
@@ -472,7 +513,7 @@ final class DiffusionBridge {
       lines.append("Décodeur d'image : chargement \(loadDecMs) ms, calcul \(ms(t0) - loadDecMs) ms")
       samplePeak()
       let total = ms(startAll)
-      lines.append("Total \(total) ms · mémoire \(Int(memStart)) Mo au départ, pic \(Int(peak)) Mo, fin \(Int(footprintMB())) Mo · \(units) · \(nSteps) pas · échelle \(guidance) · graine \(seed)")
+      lines.append("Total \(total) ms · mémoire \(Int(memStart)) Mo au départ, pic \(Int(peak)) Mo, fin \(Int(footprintMB())) Mo · \(units) · \(useDpm ? "DPM-Solver++" : "DDIM") · \(nSteps) pas · échelle \(guidance) · graine \(seed)")
       return [
         "rgba": FlutterStandardTypedData(bytes: result),
         "report": lines.joined(separator: "\n"),

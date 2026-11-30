@@ -625,6 +625,7 @@ class VisionBridge {
     double guidance = 5.0,
     int seed = 1,
     String units = 'cpuAndGPU',
+    String scheduler = 'ddim',
   }) async {
     try {
       final Map<Object?, Object?>? r = await _methods.invokeMapMethod<Object?, Object?>(
@@ -638,6 +639,7 @@ class VisionBridge {
           'guidance': guidance,
           'seed': seed,
           'units': units,
+          'scheduler': scheduler,
         },
       );
       if (r == null) return const VisionDiffusion(error: 'Pas de réponse de la diffusion.');
