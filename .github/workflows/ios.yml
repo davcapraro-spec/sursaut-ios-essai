@@ -3,14 +3,40 @@ name: ios-essai
 # Lancement à la main seulement (onglet Actions > ios-essai > Run workflow).
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Machine : xcode-27 (normal) ; macos-26 ou macos-15 si xcode-27 est introuvable (sans la segmentation Vision au toucher)"
+        type: choice
+        default: xcode-27
+        options:
+          - xcode-27
+          - macos-26
+          - macos-15
 
 jobs:
   build:
     # Xcode 27 (runner arm64 de GitHub, étiquette « xcode-27 ») : nécessaire pour la segmentation au toucher de Vision (iPadOS 27).
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      # Machine sans Xcode 27 : l'API de segmentation au toucher de Vision (iPadOS 27) n'existe pas dans son SDK. On met à sa place une version
+      # vide (même interface) : tout le reste de l'application se compile. Cette compilation n'a donc pas la segmentation Vision.
+      - name: Sans la segmentation Vision (machine sans Xcode 27)
+        if: ${{ inputs.runner != '' && inputs.runner != 'xcode-27' }}
+        run: |
+          cat > packages/pencil_bridge/ios/Classes/IterativeSegBridge.swift <<'SWIFT'
+          import Foundation
+
+          final class IterativeSegBridge {
+            static func segment(
+              rgba: Data, width: Int, height: Int, points: [[Double]], completion: @escaping ([String: Any]) -> Void
+            ) {
+              completion(["error": "La segmentation au toucher de Vision est absente de cette compilation (machine sans Xcode 27)."])
+            }
+          }
+          SWIFT
 
       # Cache des dépendances Rust (gagne plusieurs minutes quand Cargo.lock ne change pas).
       - uses: Swatinem/rust-cache@v2
