@@ -166,6 +166,138 @@ Uint8List matchColor(Uint8List orig, Uint8List mask, Uint8List filled, {int side
   return out;
 }
 
+/// Recale le remplissage sur le bord de la zone (recollage « sans couture » de la couleur) : sur une grille grossière, l'écart entre la photo
+/// juste autour de la zone et le remplissage juste à l'intérieur du bord est calculé, puis étalé dans toute la zone (moyenne des voisins, comme une
+/// membrane tendue sur le bord). Le remplissage rejoint ainsi la couleur et la luminosité de la photo à chaque endroit du contour, sans toucher
+/// au contraste ni à la texture. Écart plafonné à [maxShift] niveaux par couleur ; rend une copie de [filled] (inchangée sans bord exploitable).
+Uint8List matchBoundary(Uint8List orig, Uint8List mask, Uint8List filled, {int side = kLamaSide, double maxShift = 30}) {
+  const int s = 8;
+  final int g = side ~/ s;
+  final Uint8List out = Uint8List.fromList(filled);
+  final Float64List hole = Float64List(g * g);
+  final List<Float64List> origOut = <Float64List>[for (int c = 0; c < 3; c++) Float64List(g * g)];
+  final List<Float64List> fillIn = <Float64List>[for (int c = 0; c < 3; c++) Float64List(g * g)];
+  final Uint8List hasOut = Uint8List(g * g);
+  for (int gy = 0; gy < g; gy++) {
+    for (int gx = 0; gx < g; gx++) {
+      int nIn = 0, nOut = 0;
+      final List<double> so = <double>[0, 0, 0], sf = <double>[0, 0, 0];
+      for (int y = gy * s; y < (gy + 1) * s; y++) {
+        for (int x = gx * s; x < (gx + 1) * s; x++) {
+          final int i = y * side + x;
+          if (mask[i] > 127) {
+            nIn++;
+            for (int c = 0; c < 3; c++) {
+              sf[c] += filled[i * 4 + c];
+            }
+          } else {
+            nOut++;
+            for (int c = 0; c < 3; c++) {
+              so[c] += orig[i * 4 + c];
+            }
+          }
+        }
+      }
+      final int k = gy * g + gx;
+      if (nIn * 2 >= s * s) {
+        hole[k] = 1;
+        for (int c = 0; c < 3; c++) {
+          fillIn[c][k] = sf[c] / nIn * 1.0;
+        }
+      }
+      if (nOut > 0) {
+        hasOut[k] = 1;
+        for (int c = 0; c < 3; c++) {
+          origOut[c][k] = so[c] / nOut;
+        }
+      }
+    }
+  }
+  // Couleur du remplissage « juste à l'intérieur du bord », prolongée de quelques cases vers l'extérieur (moyenne normalisée).
+  final Float64List den = _boxBlur(hole, g, 3);
+  final List<Float64List> numer = <Float64List>[
+    for (int c = 0; c < 3; c++)
+      _boxBlur(Float64List.fromList(<double>[for (int k = 0; k < g * g; k++) fillIn[c][k] * hole[k]]), g, 3),
+  ];
+  // 0 : hors champ, 1 : case de la zone (libre), 2 : case de bord (valeur imposée).
+  final Uint8List kind = Uint8List(g * g);
+  final List<Float64List> field = <Float64List>[for (int c = 0; c < 3; c++) Float64List(g * g)];
+  final List<double> meanB = <double>[0, 0, 0];
+  int bandCount = 0;
+  for (int k = 0; k < g * g; k++) {
+    if (hole[k] > 0) {
+      kind[k] = 1;
+    } else if (hasOut[k] == 1 && den[k] > 0.03) {
+      kind[k] = 2;
+      bandCount++;
+      for (int c = 0; c < 3; c++) {
+        final double b = (origOut[c][k] - numer[c][k] / den[k]).clamp(-maxShift, maxShift).toDouble();
+        field[c][k] = b;
+        meanB[c] += b;
+      }
+    }
+  }
+  if (bandCount < 8) return out;
+  for (int k = 0; k < g * g; k++) {
+    if (kind[k] == 1) {
+      for (int c = 0; c < 3; c++) {
+        field[c][k] = meanB[c] / bandCount;
+      }
+    }
+  }
+  // Relaxation (moyenne des voisins, légèrement surrelaxée) : l'écart du bord se répartit dans toute la zone.
+  for (int it = 0; it < 400; it++) {
+    for (int gy = 0; gy < g; gy++) {
+      for (int gx = 0; gx < g; gx++) {
+        final int k = gy * g + gx;
+        if (kind[k] != 1) continue;
+        final List<int> nb = <int>[
+          if (gx > 0) k - 1,
+          if (gx < g - 1) k + 1,
+          if (gy > 0) k - g,
+          if (gy < g - 1) k + g,
+        ];
+        int cnt = 0;
+        for (final int q in nb) {
+          if (kind[q] > 0) cnt++;
+        }
+        if (cnt == 0) continue;
+        for (int c = 0; c < 3; c++) {
+          double sum = 0;
+          for (final int q in nb) {
+            if (kind[q] > 0) sum += field[c][q];
+          }
+          field[c][k] += 1.7 * (sum / cnt - field[c][k]);
+        }
+      }
+    }
+  }
+  // Agrandissement (interpolation entre les centres de cases) et application.
+  double at(int c, int gx, int gy) {
+    final int x = gx.clamp(0, g - 1).toInt(), y = gy.clamp(0, g - 1).toInt();
+    final int k = y * g + x;
+    return kind[k] > 0 ? field[c][k] : 0.0;
+  }
+
+  for (int y = 0; y < side; y++) {
+    final double v = (y + 0.5) / s - 0.5;
+    final int y0 = v.floor();
+    final double ty = v - y0;
+    for (int x = 0; x < side; x++) {
+      final double u = (x + 0.5) / s - 0.5;
+      final int x0 = u.floor();
+      final double tx = u - x0;
+      for (int c = 0; c < 3; c++) {
+        final double d = (at(c, x0, y0) * (1 - tx) + at(c, x0 + 1, y0) * tx) * (1 - ty) +
+            (at(c, x0, y0 + 1) * (1 - tx) + at(c, x0 + 1, y0 + 1) * tx) * ty;
+        if (d.abs() < 0.5) continue;
+        out[(y * side + x) * 4 + c] = (filled[(y * side + x) * 4 + c] + d).round().clamp(0, 255).toInt();
+      }
+    }
+  }
+  return out;
+}
+
 Float64List _integral(int n, double Function(int) f) {
   final int m = n + 1;
   final Float64List s = Float64List(m * m);

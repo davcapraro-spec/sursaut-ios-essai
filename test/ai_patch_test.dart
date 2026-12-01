@@ -175,6 +175,37 @@ void main() {
     expect(matchColor(orig, mask, black)[(230 * n + 230) * 4], kColorMax.round());
   });
 
+  test('bord : le remplissage rejoint la photo autour de la zone, avec un plafond', () {
+    const int n = kLamaSide;
+    final Uint8List orig = _solid(n, n, 100, 100, 100);
+    final Uint8List mask = Uint8List(n * n);
+    for (int y = 200; y < 264; y++) {
+      for (int x = 200; x < 264; x++) {
+        mask[y * n + x] = 255;
+      }
+    }
+    final Uint8List fill = _solid(n, n, 100, 100, 100);
+    for (int y = 200; y < 264; y++) {
+      for (int x = 200; x < 264; x++) {
+        for (int c = 0; c < 3; c++) {
+          fill[(y * n + x) * 4 + c] = 120;
+        }
+      }
+    }
+    final Uint8List out = matchBoundary(orig, mask, fill);
+    expect((out[(232 * n + 232) * 4] - 100).abs() <= 3, isTrue);
+    expect(out[(10 * n + 10) * 4], 100); // loin de la zone : inchangé
+    for (int y = 200; y < 264; y++) {
+      for (int x = 200; x < 264; x++) {
+        for (int c = 0; c < 3; c++) {
+          fill[(y * n + x) * 4 + c] = 200;
+        }
+      }
+    }
+    expect((matchBoundary(orig, mask, fill)[(232 * n + 232) * 4] - 170).abs() <= 3, isTrue);
+    expect(matchBoundary(orig, Uint8List(n * n), fill)[(232 * n + 232) * 4], 200); // pas de zone : inchangé
+  });
+
   test('texture : une zone lisse reprend du détail de la photo ; hors zone inchangé ; null sans photo autour', () {
     const int n = kLamaSide;
     final Uint8List orig = Uint8List(n * n * 4);
