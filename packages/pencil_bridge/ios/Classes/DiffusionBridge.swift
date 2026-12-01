@@ -229,11 +229,40 @@ final class DiffusionBridge {
     return nil
   }
 
+  // Modèles gardés en mémoire d'une génération à l'autre (rechargés seulement si le réglage de calcul change).
+  private static var cachedModels: [String: MLModel] = [:]
+  private static var cachedUnits: MLComputeUnits?
+
   private static func loadModel(_ name: String, units: MLComputeUnits) throws -> MLModel {
+    if cachedUnits != units {
+      cachedModels.removeAll()
+      cachedUnits = units
+    }
+    if let m = cachedModels[name] { return m }
     let url = try baseURL().appendingPathComponent("\(name).mlmodelc", isDirectory: true)
     let config = MLModelConfiguration()
     config.computeUnits = units
-    return try MLModel(contentsOf: url, configuration: config)
+    let m = try MLModel(contentsOf: url, configuration: config)
+    cachedModels[name] = m
+    return m
+  }
+
+  /// Prédiction qui attrape les exceptions Objective-C de Core ML : l'application ne plante plus, le texte de l'erreur s'affiche.
+  private static func predict(_ model: MLModel, _ input: MLFeatureProvider) throws -> MLFeatureProvider {
+    var result: MLFeatureProvider?
+    var inner: Error?
+    do {
+      try SursautObjCTry.run {
+        do { result = try model.prediction(from: input) } catch { inner = error }
+      }
+    } catch {
+      cachedModels.removeAll()  // état incertain après une exception : on rechargera tout à la prochaine génération
+      cachedUnits = nil
+      throw error
+    }
+    if let e = inner { throw e }
+    guard let r = result else { throw NSError(domain: "Diffusion", code: 10, userInfo: [NSLocalizedDescriptionKey: "Core ML n'a rien rendu."]) }
+    return r
   }
 
   private static func unitsFrom(_ name: String) -> MLComputeUnits {
@@ -315,7 +344,7 @@ final class DiffusionBridge {
           let arr = try makeArray([1, 77], .float32)
           let p = arr.dataPointer.assumingMemoryBound(to: Float.self)
           for i in 0..<77 { p[i] = Float(ids[i]) }
-          let out = try te.prediction(from: MLDictionaryFeatureProvider(dictionary: ["input_ids": MLFeatureValue(multiArray: arr)]))
+          let out = try predict(te, MLDictionaryFeatureProvider(dictionary: ["input_ids": MLFeatureValue(multiArray: arr)]))
           guard let h = firstArray(out, preferred: "last_hidden_state") else { throw NSError(domain: "Diffusion", code: 2, userInfo: [NSLocalizedDescriptionKey: "Le codeur de texte n'a rien rendu."]) }
           let flat = readAll(h)  // [77 * 768]
           if flat.count < 77 * 768 { throw NSError(domain: "Diffusion", code: 3, userInfo: [NSLocalizedDescriptionKey: "Sortie du codeur de texte de taille inattendue (\(flat.count))."]) }
@@ -349,7 +378,7 @@ final class DiffusionBridge {
         let enc = try loadModel("VAEEncoder", units: wanted)
         loadEncMs = ms(t0)
         samplePeak()
-        let out = try enc.prediction(from: MLDictionaryFeatureProvider(dictionary: ["x": MLFeatureValue(multiArray: imageArr)]))
+        let out = try predict(enc, MLDictionaryFeatureProvider(dictionary: ["x": MLFeatureValue(multiArray: imageArr)]))
         guard let l = firstArray(out, preferred: "latent") else { throw NSError(domain: "Diffusion", code: 4, userInfo: [NSLocalizedDescriptionKey: "Le codeur d'image n'a rien rendu."]) }
         let flat = readAll(l)  // [8 * 64 * 64] : moyenne (4 canaux) puis écart
         if flat.count < 4 * 64 * 64 { throw NSError(domain: "Diffusion", code: 5, userInfo: [NSLocalizedDescriptionKey: "Sortie du codeur d'image de taille inattendue (\(flat.count))."]) }
@@ -429,7 +458,7 @@ final class DiffusionBridge {
         tp[0] = Float16(Float(t))
         tp[1] = Float16(Float(t))
         let eps: [Float] = try autoreleasepool {
-          let out = try unet.prediction(from: MLDictionaryFeatureProvider(dictionary: [
+          let out = try predict(unet, MLDictionaryFeatureProvider(dictionary: [
             "sample": MLFeatureValue(multiArray: sample),
             "timestep": MLFeatureValue(multiArray: tsArr),
             "encoder_hidden_states": MLFeatureValue(multiArray: hiddenArr),
@@ -501,7 +530,7 @@ final class DiffusionBridge {
         let dec = try loadModel("VAEDecoder", units: wanted)
         loadDecMs = ms(t0)
         samplePeak()
-        let out = try dec.prediction(from: MLDictionaryFeatureProvider(dictionary: ["z": MLFeatureValue(multiArray: zArr)]))
+        let out = try predict(dec, MLDictionaryFeatureProvider(dictionary: ["z": MLFeatureValue(multiArray: zArr)]))
         guard let im = firstArray(out, preferred: "image") else { throw NSError(domain: "Diffusion", code: 8, userInfo: [NSLocalizedDescriptionKey: "Le décodeur d'image n'a rien rendu."]) }
         let flat = readAll(im)  // [3 * 512 * 512]
         if flat.count < 3 * n * n { throw NSError(domain: "Diffusion", code: 9, userInfo: [NSLocalizedDescriptionKey: "Image de sortie de taille inattendue (\(flat.count))."]) }
