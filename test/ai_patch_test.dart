@@ -230,6 +230,16 @@ void main() {
     expect(half > 115 && half < 135, isTrue);
   });
 
+  test('mélange : 0 rend la première image, 1 la seconde, 0,5 la moyenne ; alpha gardé', () {
+    final Uint8List a = _solid(2, 2, 100, 100, 100);
+    final Uint8List b = _solid(2, 2, 200, 0, 100);
+    expect(mixPixels(a, b, 0)[0], 100);
+    expect(mixPixels(a, b, 1)[0], 200);
+    expect(mixPixels(a, b, 1)[1], 0);
+    expect(mixPixels(a, b, 0.5)[0], 150);
+    expect(mixPixels(a, b, 0.5)[3], 255);
+  });
+
   test('texture : une zone lisse reprend du détail de la photo ; hors zone inchangé ; null sans photo autour', () {
     const int n = kLamaSide;
     final Uint8List orig = Uint8List(n * n * 4);

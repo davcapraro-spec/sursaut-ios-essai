@@ -500,6 +500,18 @@ Uint8List matchGrain(Uint8List orig, Uint8List mask, Uint8List filled, {int side
   return out;
 }
 
+/// Mélange deux images RVBA de même taille : [a] x (1 - t) + [b] x t, sur les trois couleurs (le canal alpha de [a] est gardé).
+Uint8List mixPixels(Uint8List a, Uint8List b, double t) {
+  final double k = t.clamp(0.0, 1.0).toDouble();
+  final Uint8List out = Uint8List.fromList(a);
+  for (int i = 0; i < a.length; i += 4) {
+    for (int c = 0; c < 3; c++) {
+      out[i + c] = (a[i + c] * (1 - k) + b[i + c] * k).round().clamp(0, 255).toInt();
+    }
+  }
+  return out;
+}
+
 /// Construit la rustine : [filled] (RVBA [side] x [side], après remise du grain), [alpha] (fondu), fenêtre [win] sur la photo [w] x [h].
 AiPatch makeAiPatch({required Uint8List filled, required Uint8List alpha, required AiWindow win, required int w, required int h, required String id, int side = kLamaSide}) {
   final Uint8List rgba = Uint8List.fromList(filled);

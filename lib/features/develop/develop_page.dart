@@ -888,6 +888,7 @@ class _DevelopPageState extends State<DevelopPage> {
       double guidance = 5.0;
       bool fix = true;
       double light = 0.8;
+      double grain = 0.8;
       int seed = 1;
       bool busy = false;
       String progressText = '';
@@ -951,7 +952,10 @@ class _DevelopPageState extends State<DevelopPage> {
               final Uint8List? out = r.rgba;
               if (out != null) {
                 final Uint8List comp = Uint8List(n * n * 4);
-                final Uint8List src = fix ? matchBoundary(crop, mask, out, side: n, interior: light) : out;
+                final Uint8List fixed = fix ? matchBoundary(crop, mask, out, side: n, interior: light) : out;
+                final Uint8List src = grain > 0
+                    ? mixPixels(fixed, restoreTexture(crop, mask, fixed, side: n) ?? matchGrain(crop, mask, fixed, side: n), grain)
+                    : fixed;
                 final Uint8List alpha = fix ? alphaSoft : alphaHard;
                 for (int i = 0; i < n * n; i++) {
                   final int a = alpha[i];
@@ -970,7 +974,7 @@ class _DevelopPageState extends State<DevelopPage> {
                 busy = false;
                 if (img != null) {
                   results.add(img);
-                  captions.add('Graine $seed · $steps pas · ${scheduler == 'dpm' ? 'DPM++' : 'DDIM'} · échelle ${guidance.toStringAsFixed(1)}${fix ? ' · teinte corrigée, éclairage ${(light * 100).round()} %' : ''}\n${r.report}');
+                  captions.add('Graine $seed · $steps pas · ${scheduler == 'dpm' ? 'DPM++' : 'DDIM'} · échelle ${guidance.toStringAsFixed(1)}${fix ? ' · teinte corrigée, éclairage ${(light * 100).round()} %' : ''} · grain ${(grain * 100).round()} %'\n${r.report}');
                   seed++;
                   info = 'Terminé : ${(r.totalMs / 1000).toStringAsFixed(1)} s, mémoire au pic ${r.peakMB.round()} Mo.';
                 } else {
@@ -1027,6 +1031,11 @@ class _DevelopPageState extends State<DevelopPage> {
                           SizedBox(
                             width: 220,
                             child: Slider(value: light, divisions: 10, onChanged: busy || !fix ? null : (double v) => setLocal(() => light = v)),
+                          ),
+                          Text('Grain : ${(grain * 100).round()} %', style: const TextStyle(fontSize: 12)),
+                          SizedBox(
+                            width: 220,
+                            child: Slider(value: grain, divisions: 10, onChanged: busy ? null : (double v) => setLocal(() => grain = v)),
                           ),
                           const Text('Calcul :', style: TextStyle(fontSize: 12)),
                           ChoiceChip(label: const Text('Carte graphique + processeur'), selected: units == 'cpuAndGPU', onSelected: busy ? null : (_) => setLocal(() => units = 'cpuAndGPU')),
