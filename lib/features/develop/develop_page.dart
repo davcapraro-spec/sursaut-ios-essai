@@ -32,6 +32,7 @@ import '../../domain/mask_tools.dart';
 import '../../domain/masks.dart';
 import '../../domain/shoot_info.dart';
 import '../../domain/photo_key.dart';
+import '../../domain/presets.dart';
 import '../../domain/recipe_history.dart';
 import '../../domain/spots.dart';
 import '../../domain/sidecar.dart';
@@ -96,12 +97,20 @@ class _DevelopPageState extends State<DevelopPage> {
     for (final DevelopParam p in kHslParams) p.key: 0,
     for (final DevelopParam p in kDetailParams) p.key: defaultOf(p.key),
     for (final DevelopParam p in kLensParams) p.key: defaultOf(p.key),
+    kBwKey: 0,
+    for (final DevelopParam p in kBwParams) p.key: 0,
     ...kCropDefaults,
   };
 
   /// Courbes de tonalité non neutres, par canal ('rvb', 'red', 'green', 'blue').
   Map<String, CurvePoints> _curves = <String, CurvePoints>{};
-  String _tool = 'basic'; // basic | curve | color | detail | lens | masks | spots
+  String _tool = 'basic'; // basic | curve | color | presets | detail | lens | masks | spots
+
+  /// Préréglage appliqué en ce moment (pour le curseur d'intensité), état de départ gardé pour revenir en arrière, intensité 0 à 1.
+  String? _presetId;
+  Map<String, double>? _presetBase;
+  Map<String, CurvePoints> _presetBaseCurves = <String, CurvePoints>{};
+  double _presetAmount = 1;
 
   /// Objectif lu dans le RAW (nom, focale, ouverture) et profil trouvé dans la base, s'il existe.
   String? _lensName;
@@ -356,6 +365,7 @@ class _DevelopPageState extends State<DevelopPage> {
 
   void _applyHistory(Map<String, double>? v) {
     if (v == null) return;
+    _presetId = null;
     final List<AiPatch> before = _patches;
     final bool hadPending = _rmPending != null;
     setState(() {
@@ -1292,6 +1302,7 @@ class _DevelopPageState extends State<DevelopPage> {
         if (_spots.isNotEmpty) 'spots': _spots,
         if (_masks.isNotEmpty) 'masks': _masks,
         ..._values,
+        'bw': (_values['bw'] ?? 0) > 0.5, // booléen dans la recette
       };
 
   /// Recette pour le moteur : les images des masques d'IA (`png`) lui sont d'abord confiées sous leur clé, puis retirées du texte.
@@ -1716,12 +1727,127 @@ class _DevelopPageState extends State<DevelopPage> {
     ];
   }
 
+  /// Applique le préréglage [p] à l'intensité [amount] (0 à 1), à partir de l'état gardé au premier toucher.
+  /// Ne touche qu'au « look » (tonalité, couleur, mélangeur, grain, vignetage, courbes, noir et blanc) : jamais au recadrage, aux masques ni aux suppressions.
+  void _applyPreset(DevelopPreset p, double amount, {bool snapshot = false}) {
+    setState(() {
+      if (snapshot || _presetBase == null) {
+        _presetBase = Map<String, double>.of(_values);
+        _presetBaseCurves = <String, CurvePoints>{
+          for (final MapEntry<String, CurvePoints> e in _curves.entries)
+            e.key: <List<double>>[for (final List<double> pt in e.value) <double>[pt[0], pt[1]]],
+        };
+        _presetId = p.id;
+      }
+      final Map<String, double> base = _presetBase!;
+      final Map<String, double> target = presetTargets(p);
+      for (final String k in <String>{...kPresetKeys, ...p.values.keys}) {
+        final double b = base[k] ?? defaultOf(k);
+        final double t = target[k] ?? b;
+        final double v = b + (t - b) * amount;
+        _values[k] = k == 'exposure' ? (v * 100).round() / 100 : v.roundToDouble();
+      }
+      _values['bw'] = amount > 0 ? (target['bw'] ?? 0) : (base['bw'] ?? 0);
+      _curves.clear();
+      if (amount <= 0) {
+        _curves.addAll(_presetBaseCurves); // retour à l'état d'avant, courbes comprises
+      }
+      final CurvePoints? c = p.curve == null ? null : curveByName(p.curve!);
+      if (c != null && amount > 0) {
+        final CurvePoints scaled = scaleCurve(c, amount);
+        if (!isIdentityCurve(scaled)) _curves['rvb'] = scaled;
+      }
+      _presetAmount = amount;
+      _before = false;
+    });
+    _refresh();
+  }
+
+  DevelopPreset? get _currentPreset {
+    for (final DevelopPreset p in kPresets) {
+      if (p.id == _presetId) return p;
+    }
+    return null;
+  }
+
+  List<Widget> _presetsPanel(bool ready) {
+    final DevelopPreset? current = _currentPreset;
+    final List<Widget> out = <Widget>[
+      _groupTitle('PRÉRÉGLAGES', ready && current != null
+          ? () {
+              _applyPreset(current, 0);
+              setState(() => _presetId = null);
+              _presetBase = null;
+              _commit();
+            }
+          : null),
+      const Padding(
+        padding: EdgeInsets.only(bottom: 4),
+        child: Text('Un toucher règle seulement la tonalité, la couleur, le grain, le vignetage et la courbe. Le recadrage, les masques et les suppressions ne bougent pas.',
+            style: TextStyle(fontSize: 11, color: Colors.white60)),
+      ),
+    ];
+    for (final String g in kPresetGroups) {
+      out.add(Padding(
+        padding: const EdgeInsets.only(top: 10, bottom: 2),
+        child: Text(g.toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.5, color: Colors.white60)),
+      ));
+      for (final DevelopPreset p in kPresets.where((DevelopPreset x) => x.group == g)) {
+        out.add(ListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+          selected: p.id == _presetId,
+          title: Text(p.name),
+          onTap: ready
+              ? () {
+                  _presetBase = null;
+                  _applyPreset(p, 1, snapshot: true);
+                  _commit();
+                }
+              : null,
+        ));
+      }
+    }
+    if (current != null) {
+      out.add(const Divider());
+      out.add(_slideRow('Intensité', _presetAmount * 100, 0, 100, '${(_presetAmount * 100).round()} %',
+          (double x) => _applyPreset(current, x / 100), () => _commit(), ready));
+    }
+    return out;
+  }
+
   List<Widget> _colorPanel(bool ready) {
+    final bool bwOn = (_values['bw'] ?? 0) > 0.5;
     final List<DevelopParam> rows = <DevelopParam>[
       for (final DevelopParam p in kHslParams)
         if (p.key.startsWith('hsl_${_hslKind}_')) p,
     ];
     return <Widget>[
+      SwitchListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Noir et blanc'),
+        value: bwOn,
+        onChanged: ready
+            ? (bool on) {
+                setState(() {
+                  _values['bw'] = on ? 1 : 0;
+                  _before = false;
+                });
+                _commit();
+                _refresh();
+              }
+            : null,
+      ),
+      if (bwOn) ...<Widget>[
+        _groupTitle('MÉLANGE DES CANAUX', ready ? () => _resetKeys(kBwParams.map((DevelopParam p) => p.key)) : null),
+        for (final DevelopParam p in kBwParams) _paramRow(p, ready),
+        const Padding(
+          padding: EdgeInsets.only(top: 2),
+          child: Text('En noir et blanc, le mélangeur ne règle plus que la luminance de chaque famille de couleurs.',
+              style: TextStyle(fontSize: 11, color: Colors.white60)),
+        ),
+      ],
       _groupTitle('MÉLANGEUR DE COULEURS',
           ready ? () => _resetKeys(rows.map((DevelopParam p) => p.key)) : null),
       SegmentedButton<String>(
@@ -1813,6 +1939,7 @@ class _DevelopPageState extends State<DevelopPage> {
     final bool hadPending = _rmPending != null && t != 'spots';
     setState(() {
       if (t != 'spots' && _removeAi) _rmExit();
+      if (t != 'presets') _presetId = null;
       _tool = t;
       if (t == 'masks' || t == 'spots') _split = false;
       _maskCreateOpen = false;
@@ -3855,6 +3982,7 @@ class _DevelopPageState extends State<DevelopPage> {
         _toolButton('basic', Icons.tune, 'Basique', onTap: _cropMode ? null : () => _setTool('basic')),
         _toolButton('curve', Icons.show_chart, 'Courbe', onTap: _cropMode ? null : () => _setTool('curve')),
         _toolButton('color', Icons.palette_outlined, 'Couleur', onTap: _cropMode ? null : () => _setTool('color')),
+        _toolButton('presets', Icons.auto_awesome_outlined, 'Préréglages', onTap: _cropMode ? null : () => _setTool('presets')),
         _toolButton('detail', Icons.change_history_outlined, 'Détail', onTap: _cropMode ? null : () => _setTool('detail')),
         _toolButton('lens', Icons.lens_outlined, 'Objectif', onTap: _cropMode ? null : () => _setTool('lens')),
         _toolButton('masks', Icons.gradient, 'Masques', onTap: _cropMode ? null : () => _setTool('masks')),
@@ -4367,6 +4495,8 @@ class _DevelopPageState extends State<DevelopPage> {
         return _curvePanel(ready);
       case 'color':
         return _colorPanel(ready);
+      case 'presets':
+        return _presetsPanel(ready);
       case 'detail':
         return _detailPanel(ready);
       case 'lens':

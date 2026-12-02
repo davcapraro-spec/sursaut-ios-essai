@@ -72,6 +72,14 @@ const List<DevelopParam> kDetailParams = <DevelopParam>[
   DevelopParam('vig_feather', 'Progressivité', 0, 100),
 ];
 
+/// Noir et blanc : l'interrupteur (`bw`, 0 ou 1 ici ; booléen dans la recette) et le mélange des canaux rouge, vert, bleu.
+const String kBwKey = 'bw';
+const List<DevelopParam> kBwParams = <DevelopParam>[
+  DevelopParam('bw_red', 'Rouge', -100, 100),
+  DevelopParam('bw_green', 'Vert', -100, 100),
+  DevelopParam('bw_blue', 'Bleu', -100, 100),
+];
+
 /// Valeurs par défaut non nulles : le cadre de recadrage couvre toute l'image.
 const Map<String, double> kCropDefaults = <String, double>{
   'crop_left': 0,
@@ -116,5 +124,7 @@ Map<String, double> defaultValues() => <String, double>{
       for (final DevelopParam p in kHslParams) p.key: 0,
       for (final DevelopParam p in kDetailParams) p.key: defaultOf(p.key),
       for (final DevelopParam p in kLensParams) p.key: defaultOf(p.key),
+      kBwKey: 0,
+      for (final DevelopParam p in kBwParams) p.key: 0,
       ...kCropDefaults,
     };

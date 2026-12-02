@@ -30,6 +30,8 @@ class SidecarData {
     raw.forEach((String k, dynamic v) {
       if (known.contains(k) && v is num) {
         values[k] = v.toDouble();
+      } else if (k == 'bw' && known.contains(k) && v is bool) {
+        values[k] = v ? 1.0 : 0.0; // le noir et blanc est un booléen dans la recette
       } else {
         extra[k] = v;
       }
@@ -39,7 +41,7 @@ class SidecarData {
 
   /// Recette complète envoyée au moteur : clés inconnues + réglages.
   Map<String, dynamic> recipe(Map<String, double> current) =>
-      <String, dynamic>{...extra, ...current};
+      <String, dynamic>{...extra, ...current, if (current.containsKey('bw')) 'bw': current['bw']! > 0.5};
 
   /// Texte à écrire : les clés inconnues d'abord, puis les réglages différents de leur défaut.
   String encode(Map<String, double> current, Iterable<String> keys,
@@ -49,7 +51,7 @@ class SidecarData {
       final double def = defaults[k] ?? 0;
       final double v = current[k] ?? def;
       if (v != def) {
-        out[k] = v;
+        out[k] = k == 'bw' ? v > 0.5 : v;
       } else {
         out.remove(k);
       }
