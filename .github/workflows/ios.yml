@@ -5,13 +5,15 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "Machine : xcode-27 (normal) ; macos-26 ou macos-15 si xcode-27 est introuvable (sans la segmentation Vision au toucher)"
+        description: "Machine : xcode-27 (normal) ; macos-26, macos-15 (puce Apple) ou macos-15-intel, macos-26-intel (Intel, autre parc de machines) si xcode-27 est introuvable (sans la segmentation Vision au toucher)"
         type: choice
         default: xcode-27
         options:
           - xcode-27
           - macos-26
           - macos-15
+          - macos-15-intel
+          - macos-26-intel
 
 jobs:
   build:
