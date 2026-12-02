@@ -3983,7 +3983,7 @@ class _DevelopPageState extends State<DevelopPage> {
         _toolButton('basic', Icons.tune, 'Basique', onTap: _cropMode ? null : () => _setTool('basic')),
         _toolButton('curve', Icons.show_chart, 'Courbe', onTap: _cropMode ? null : () => _setTool('curve')),
         _toolButton('color', Icons.palette_outlined, 'Couleur', onTap: _cropMode ? null : () => _setTool('color')),
-        _toolButton('presets', Icons.auto_awesome_outlined, 'Préréglages', onTap: _cropMode ? null : () => _setTool('presets')),
+        _toolButton('presets', Icons.filter_vintage_outlined, 'Looks', onTap: _cropMode ? null : () => _setTool('presets')),
         _toolButton('detail', Icons.change_history_outlined, 'Détail', onTap: _cropMode ? null : () => _setTool('detail')),
         _toolButton('lens', Icons.lens_outlined, 'Objectif', onTap: _cropMode ? null : () => _setTool('lens')),
         _toolButton('masks', Icons.gradient, 'Masques', onTap: _cropMode ? null : () => _setTool('masks')),
