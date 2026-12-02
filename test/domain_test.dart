@@ -97,7 +97,7 @@ void main() {
     final Map<String, double> v = defaultValues();
     expect(v['exposure'], 0);
     expect(v['crop_right'], 1);
-    expect(v.length, kDevelopParams.length + kHslParams.length + kDetailParams.length + kLensParams.length + kCropDefaults.length);
+    expect(v.length, kDevelopParams.length + kHslParams.length + kDetailParams.length + kLensParams.length + kCropDefaults.length + kBwParams.length + 1);
     expect(defaultOf('crop_bottom'), 1);
     expect(defaultOf('angle'), 0);
   });
