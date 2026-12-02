@@ -170,7 +170,10 @@ Uint8List matchColor(Uint8List orig, Uint8List mask, Uint8List filled, {int side
 /// juste autour de la zone et le remplissage juste à l'intérieur du bord est calculé, puis étalé dans toute la zone (moyenne des voisins, comme une
 /// membrane tendue sur le bord). Le remplissage rejoint ainsi la couleur et la luminosité de la photo à chaque endroit du contour, sans toucher
 /// au contraste ni à la texture. Écart plafonné à [maxShift] niveaux par couleur ; rend une copie de [filled] (inchangée sans bord exploitable).
-Uint8List matchBoundary(Uint8List orig, Uint8List mask, Uint8List filled, {int side = kLamaSide, double maxShift = 30}) {
+/// [interior] (0 à 1) : force l'éclairage d'ensemble de l'intérieur de la zone à suivre celui du contour (couleur de la photo autour, étalée
+/// dans la zone) ; le détail fin du remplissage (plis) est gardé. 0 : seulement le bord. Écart intérieur plafonné à [maxInterior] niveaux.
+Uint8List matchBoundary(Uint8List orig, Uint8List mask, Uint8List filled,
+    {int side = kLamaSide, double maxShift = 30, double interior = 0, double maxInterior = 60}) {
   const int s = 8;
   final int g = side ~/ s;
   final Uint8List out = Uint8List.fromList(filled);
@@ -245,30 +248,34 @@ Uint8List matchBoundary(Uint8List orig, Uint8List mask, Uint8List filled, {int s
       }
     }
   }
-  // Relaxation (moyenne des voisins, légèrement surrelaxée) : l'écart du bord se répartit dans toute la zone.
-  for (int it = 0; it < 400; it++) {
-    for (int gy = 0; gy < g; gy++) {
-      for (int gx = 0; gx < g; gx++) {
-        final int k = gy * g + gx;
-        if (kind[k] != 1) continue;
-        final List<int> nb = <int>[
-          if (gx > 0) k - 1,
-          if (gx < g - 1) k + 1,
-          if (gy > 0) k - g,
-          if (gy < g - 1) k + g,
-        ];
-        int cnt = 0;
-        for (final int q in nb) {
-          if (kind[q] > 0) cnt++;
-        }
-        if (cnt == 0) continue;
+  // Relaxation : l'écart du bord se répartit dans toute la zone.
+  _relax(kind, field, g, 400);
+  if (interior > 0) {
+    // Éclairage d'ensemble : la couleur de la photo autour du contour, étalée dans la zone, remplace la lumière d'ensemble du remplissage
+    // (sa moyenne locale sur ≈ 7 cases) ; le détail fin du remplissage reste.
+    final List<Float64List> tgt = <Float64List>[for (int c = 0; c < 3; c++) Float64List(g * g)];
+    final List<double> meanO = <double>[0, 0, 0];
+    for (int k = 0; k < g * g; k++) {
+      if (kind[k] == 2) {
         for (int c = 0; c < 3; c++) {
-          double sum = 0;
-          for (final int q in nb) {
-            if (kind[q] > 0) sum += field[c][q];
-          }
-          field[c][k] += 1.7 * (sum / cnt - field[c][k]);
+          tgt[c][k] = origOut[c][k];
+          meanO[c] += origOut[c][k];
         }
+      }
+    }
+    for (int k = 0; k < g * g; k++) {
+      if (kind[k] == 1) {
+        for (int c = 0; c < 3; c++) {
+          tgt[c][k] = meanO[c] / bandCount;
+        }
+      }
+    }
+    _relax(kind, tgt, g, 400);
+    for (int k = 0; k < g * g; k++) {
+      if (kind[k] != 1) continue;
+      for (int c = 0; c < 3; c++) {
+        final double d = (tgt[c][k] - numer[c][k] / den[k]).clamp(-maxInterior, maxInterior).toDouble();
+        field[c][k] = (1 - interior) * field[c][k] + interior * d;
       }
     }
   }
@@ -296,6 +303,30 @@ Uint8List matchBoundary(Uint8List orig, Uint8List mask, Uint8List filled, {int s
     }
   }
   return out;
+}
+
+/// Relaxation (moyenne des voisins, légèrement surrelaxée) sur la grille [g] x [g] : les cases libres (1) prennent la moyenne de leurs voisines, les
+/// cases imposées (2) ne bougent pas.
+void _relax(Uint8List kind, List<Float64List> field, int g, int iterations) {
+  for (int it = 0; it < iterations; it++) {
+    for (int gy = 0; gy < g; gy++) {
+      for (int gx = 0; gx < g; gx++) {
+        final int k = gy * g + gx;
+        if (kind[k] != 1) continue;
+        final int l = gx > 0 && kind[k - 1] > 0 ? k - 1 : -1;
+        final int r = gx < g - 1 && kind[k + 1] > 0 ? k + 1 : -1;
+        final int u = gy > 0 && kind[k - g] > 0 ? k - g : -1;
+        final int d = gy < g - 1 && kind[k + g] > 0 ? k + g : -1;
+        final int cnt = (l >= 0 ? 1 : 0) + (r >= 0 ? 1 : 0) + (u >= 0 ? 1 : 0) + (d >= 0 ? 1 : 0);
+        if (cnt == 0) continue;
+        for (int c = 0; c < 3; c++) {
+          final Float64List f = field[c];
+          final double sum = (l >= 0 ? f[l] : 0) + (r >= 0 ? f[r] : 0) + (u >= 0 ? f[u] : 0) + (d >= 0 ? f[d] : 0);
+          f[k] += 1.7 * (sum / cnt - f[k]);
+        }
+      }
+    }
+  }
 }
 
 Float64List _integral(int n, double Function(int) f) {

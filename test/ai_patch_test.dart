@@ -206,6 +206,30 @@ void main() {
     expect(matchBoundary(orig, Uint8List(n * n), fill)[(232 * n + 232) * 4], 200); // pas de zone : inchangé
   });
 
+  test('éclairage : une tache claire au milieu de la zone est ramenée vers la photo autour, si demandé', () {
+    const int n = kLamaSide;
+    final Uint8List orig = _solid(n, n, 100, 100, 100);
+    final Uint8List mask = Uint8List(n * n);
+    final Uint8List fill = _solid(n, n, 100, 100, 100);
+    for (int y = 200; y < 328; y++) {
+      for (int x = 200; x < 328; x++) {
+        mask[y * n + x] = 255;
+      }
+    }
+    for (int y = 232; y < 296; y++) {
+      for (int x = 232; x < 296; x++) {
+        for (int c = 0; c < 3; c++) {
+          fill[(y * n + x) * 4 + c] = 150;
+        }
+      }
+    }
+    final int centre = (264 * n + 264) * 4;
+    expect(matchBoundary(orig, mask, fill)[centre] >= 140, isTrue); // bord seul : la tache reste
+    expect((matchBoundary(orig, mask, fill, interior: 1)[centre] - 100).abs() <= 10, isTrue);
+    final int half = matchBoundary(orig, mask, fill, interior: 0.5)[centre];
+    expect(half > 115 && half < 135, isTrue);
+  });
+
   test('texture : une zone lisse reprend du détail de la photo ; hors zone inchangé ; null sans photo autour', () {
     const int n = kLamaSide;
     final Uint8List orig = Uint8List(n * n * 4);

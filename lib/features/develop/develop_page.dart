@@ -887,6 +887,7 @@ class _DevelopPageState extends State<DevelopPage> {
       String units = 'cpuAndGPU';
       double guidance = 5.0;
       bool fix = true;
+      double light = 0.8;
       int seed = 1;
       bool busy = false;
       String progressText = '';
@@ -950,7 +951,7 @@ class _DevelopPageState extends State<DevelopPage> {
               final Uint8List? out = r.rgba;
               if (out != null) {
                 final Uint8List comp = Uint8List(n * n * 4);
-                final Uint8List src = fix ? matchBoundary(crop, mask, out, side: n) : out;
+                final Uint8List src = fix ? matchBoundary(crop, mask, out, side: n, interior: light) : out;
                 final Uint8List alpha = fix ? alphaSoft : alphaHard;
                 for (int i = 0; i < n * n; i++) {
                   final int a = alpha[i];
@@ -969,7 +970,7 @@ class _DevelopPageState extends State<DevelopPage> {
                 busy = false;
                 if (img != null) {
                   results.add(img);
-                  captions.add('Graine $seed · $steps pas · ${scheduler == 'dpm' ? 'DPM++' : 'DDIM'} · échelle ${guidance.toStringAsFixed(1)}${fix ? ' · teinte corrigée' : ''}\n${r.report}');
+                  captions.add('Graine $seed · $steps pas · ${scheduler == 'dpm' ? 'DPM++' : 'DDIM'} · échelle ${guidance.toStringAsFixed(1)}${fix ? ' · teinte corrigée, éclairage ${(light * 100).round()} %' : ''}\n${r.report}');
                   seed++;
                   info = 'Terminé : ${(r.totalMs / 1000).toStringAsFixed(1)} s, mémoire au pic ${r.peakMB.round()} Mo.';
                 } else {
@@ -1022,6 +1023,11 @@ class _DevelopPageState extends State<DevelopPage> {
                           ChoiceChip(label: const Text('DPM-Solver++'), selected: scheduler == 'dpm', onSelected: busy ? null : (_) => setLocal(() => scheduler = 'dpm')),
                           ChoiceChip(label: const Text('DDIM'), selected: scheduler == 'ddim', onSelected: busy ? null : (_) => setLocal(() => scheduler = 'ddim')),
                           FilterChip(label: const Text('Correction de teinte'), selected: fix, onSelected: busy ? null : (bool v) => setLocal(() => fix = v)),
+                          Text('Éclairage d\'ensemble : ${(light * 100).round()} %', style: const TextStyle(fontSize: 12)),
+                          SizedBox(
+                            width: 220,
+                            child: Slider(value: light, divisions: 10, onChanged: busy || !fix ? null : (double v) => setLocal(() => light = v)),
+                          ),
                           const Text('Calcul :', style: TextStyle(fontSize: 12)),
                           ChoiceChip(label: const Text('Carte graphique + processeur'), selected: units == 'cpuAndGPU', onSelected: busy ? null : (_) => setLocal(() => units = 'cpuAndGPU')),
                           ChoiceChip(label: const Text('Neural Engine (essai)'), selected: units == 'all', onSelected: busy ? null : (_) => setLocal(() => units = 'all')),
