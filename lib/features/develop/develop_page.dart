@@ -1737,8 +1737,8 @@ class _DevelopPageState extends State<DevelopPage> {
           for (final MapEntry<String, CurvePoints> e in _curves.entries)
             e.key: <List<double>>[for (final List<double> pt in e.value) <double>[pt[0], pt[1]]],
         };
-        _presetId = p.id;
       }
+      _presetId = p.id;
       final Map<String, double> base = _presetBase!;
       final Map<String, double> target = presetTargets(p);
       for (final String k in <String>{...kPresetKeys, ...p.values.keys}) {
@@ -1800,8 +1800,9 @@ class _DevelopPageState extends State<DevelopPage> {
           title: Text(p.name),
           onTap: ready
               ? () {
-                  _presetBase = null;
-                  _applyPreset(p, 1, snapshot: true);
+                  // l'état d'origine est gardé au premier toucher et reste le même d'un préréglage à l'autre
+                  if (_presetId == null) _presetBase = null;
+                  _applyPreset(p, 1);
                   _commit();
                 }
               : null,
