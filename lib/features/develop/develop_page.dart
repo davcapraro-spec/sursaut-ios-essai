@@ -890,8 +890,21 @@ class _DevelopPageState extends State<DevelopPage> {
       shown.add(before);
       final List<ui.Image> results = <ui.Image>[];
       final List<String> captions = <String>[];
-      final TextEditingController promptCtl = TextEditingController(text: 'beige fabric sofa, soft folds, dim warm light, shadows, same lighting as the surroundings');
-      final TextEditingController negCtl = TextEditingController(text: 'person, people, face, text, watermark, blurry, object, logo, cup, feather, bowl, toy');
+      // Texte automatique selon la matière touchée ; modifiable sous « Avancé ».
+      const Map<String, List<String>> materials = <String, List<String>>{
+        'Auto': <String>['auto', 'plain continuous surface, same material, texture and lighting as the surroundings, soft shadows'],
+        'Tissu': <String>['tissu', 'fabric, soft folds, same texture and lighting as the surroundings, soft shadows'],
+        'Peau': <String>['peau', 'bare skin, smooth natural skin texture, same lighting as the surroundings'],
+        'Herbe': <String>['herbe', 'grass, natural lawn texture, same lighting as the surroundings'],
+        'Ciel': <String>['ciel', 'sky, smooth natural gradient, same colors as the surroundings'],
+        'Mur': <String>['mur', 'plain wall, smooth paint, same lighting as the surroundings'],
+        'Sol': <String>['sol', 'floor, ground, same material and lighting as the surroundings'],
+        'Eau': <String>['eau', 'water surface, gentle ripples, same colors as the surroundings'],
+      };
+      String material = 'Auto';
+      bool advanced = false;
+      final TextEditingController promptCtl = TextEditingController(text: materials['Auto']![1]);
+      final TextEditingController negCtl = TextEditingController(text: 'person, people, face, text, watermark, blurry, object, logo, cup, feather, bowl, toy, sofa, couch, pillow, cushion, bright light');
       int steps = 15;
       String scheduler = 'dpm';
       String units = 'cpuAndGPU';
@@ -1010,9 +1023,32 @@ class _DevelopPageState extends State<DevelopPage> {
                         Text('$progressText · $elapsedS s', style: const TextStyle(fontSize: 12, color: Colors.white70)),
                       ],
                       const SizedBox(height: 6),
-                      TextField(controller: promptCtl, decoration: const InputDecoration(labelText: 'Texte (anglais)', isDense: true)),
-                      const SizedBox(height: 6),
-                      TextField(controller: negCtl, decoration: const InputDecoration(labelText: 'À éviter (anglais)', isDense: true)),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          const Text('Matière :', style: TextStyle(fontSize: 12)),
+                          for (final MapEntry<String, List<String>> m in materials.entries)
+                            ChoiceChip(
+                              label: Text(m.key),
+                              selected: material == m.key,
+                              onSelected: busy
+                                  ? null
+                                  : (_) => setLocal(() {
+                                        material = m.key;
+                                        promptCtl.text = m.value[1];
+                                      }),
+                            ),
+                          FilterChip(label: const Text('Avancé'), selected: advanced, onSelected: busy ? null : (bool v) => setLocal(() => advanced = v)),
+                        ],
+                      ),
+                      if (advanced) ...<Widget>[
+                        const SizedBox(height: 6),
+                        TextField(controller: promptCtl, decoration: const InputDecoration(labelText: 'Texte (anglais)', isDense: true)),
+                        const SizedBox(height: 6),
+                        TextField(controller: negCtl, decoration: const InputDecoration(labelText: 'À éviter (anglais)', isDense: true)),
+                      ],
                       const SizedBox(height: 6),
                       Wrap(
                         spacing: 8,
