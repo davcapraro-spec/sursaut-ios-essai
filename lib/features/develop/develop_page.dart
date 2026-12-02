@@ -984,7 +984,7 @@ class _DevelopPageState extends State<DevelopPage> {
                 busy = false;
                 if (img != null) {
                   results.add(img);
-                  captions.add('Graine $seed · $steps pas · ${scheduler == 'dpm' ? 'DPM++' : 'DDIM'} · échelle ${guidance.toStringAsFixed(1)}${fix ? ' · teinte corrigée, éclairage ${(light * 100).round()} %' : ''} · grain ${(grain * 100).round()} %'\n${r.report}');
+                  captions.add('Graine $seed · $steps pas · ${scheduler == 'dpm' ? 'DPM++' : 'DDIM'} · échelle ${guidance.toStringAsFixed(1)}${fix ? ' · teinte corrigée, éclairage ${(light * 100).round()} %' : ''} · grain ${(grain * 100).round()} %\n${r.report}');
                   seed++;
                   info = 'Terminé : ${(r.totalMs / 1000).toStringAsFixed(1)} s, mémoire au pic ${r.peakMB.round()} Mo.';
                 } else {
