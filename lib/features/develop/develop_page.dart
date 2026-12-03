@@ -788,8 +788,12 @@ class _DevelopPageState extends State<DevelopPage> {
         _say(r.error ?? 'LaMa n\'a rien rendu.');
         return;
       }
+      // Luminosité et contraste de la photo autour, puis recollage de la teinte et de l'éclairage d'ensemble sur le bord de la zone
+      // (retour de David, 03/12/2026 : la zone se voyait plus claire ou sombre, de teinte différente et plus lisse) ; le grain vient ensuite.
+      final Uint8List ringed = matchRing(crop, mask, filled, side: n);
+      final Uint8List fixed = matchBoundary(crop, mask, ringed, side: n, interior: 0.8);
       final AiPatch patch = makeAiPatch(
-        filled: restoreTexture(crop, mask, filled, side: n) ?? matchGrain(crop, mask, filled, side: n),
+        filled: restoreTexture(crop, mask, fixed, side: n) ?? matchGrain(crop, mask, fixed, side: n),
         alpha: featherAlpha(mask, 3, side: n),
         win: win,
         w: _w,
