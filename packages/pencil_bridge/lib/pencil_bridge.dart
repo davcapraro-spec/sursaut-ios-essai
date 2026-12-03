@@ -800,3 +800,25 @@ class VisionBridge {
   }
 }
 
+/// Photo choisie dans Photos, en fichier d'origine (un RAW reste un RAW).
+class PickedPhoto {
+  const PickedPhoto(this.path, this.name, this.raw);
+  final String path;
+  final String name;
+  final bool raw;
+}
+
+/// « Depuis Photos » : le fichier d'origine, sans conversion en JPEG.
+class PhotoBridge {
+  PhotoBridge._();
+
+  static const MethodChannel _methods = MethodChannel('sursaut/photos/methods');
+
+  /// Rend la photo choisie, ou null si l'utilisateur annule. Lève une [PlatformException] en cas d'erreur
+  /// et une [MissingPluginException] hors iPad.
+  static Future<PickedPhoto?> pickOriginal() async {
+    final Map<Object?, Object?>? r = await _methods.invokeMapMethod<Object?, Object?>('pickOriginal');
+    if (r == null) return null;
+    return PickedPhoto(r['path'].toString(), r['name'].toString(), r['raw'] == true);
+  }
+}

@@ -32,6 +32,9 @@ public class PencilBridgePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, 
     registrar.addMethodCallDelegate(instance, channel: methods)
     CameraBridge.register(with: registrar)
     VisionBridge.register(with: registrar)
+    if #available(iOS 14.0, *) {
+      PhotoOriginalBridge.register(with: registrar)
+    }
     _ = sursautEngineKeep()
   }
 

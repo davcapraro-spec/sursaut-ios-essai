@@ -7,12 +7,12 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show MissingPluginException, rootBundle;
 import 'package:file_picker/file_picker.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:pencil_bridge/pencil_bridge.dart'
-    show VisionBridge, VisionDiffusion, VisionFace, VisionFaces, VisionLama, VisionProgress, VisionMaskResult, VisionParts, VisionSam;
+    show PhotoBridge, PickedPhoto, VisionBridge, VisionDiffusion, VisionFace, VisionFaces, VisionLama, VisionProgress, VisionMaskResult, VisionParts, VisionSam;
 import 'package:share_plus/share_plus.dart';
 
 import '../../engine/engine.dart';
@@ -405,16 +405,17 @@ class _DevelopPageState extends State<DevelopPage> {
   /// conversion ni réduction). Un RAW arrive donc tel quel et passe par LibRaw.
   Future<void> _choose() async {
     try {
-      final FilePickerResult? res =
-          await FilePicker.platform.pickFiles(type: FileType.media, compressionQuality: 0);
-      if (res == null || res.files.isEmpty) return;
-      final PlatformFile f = res.files.first;
-      final String? path = f.path;
-      if (path == null) {
-        _say('Photos n\'a pas donné de fichier. Pour un RAW, utilisez « Depuis Fichiers ».');
-        return;
+      // Fichier d'origine de Photos (un RAW reste un RAW) ; le sélecteur habituel le convertirait en JPEG réduit.
+      PickedPhoto? picked;
+      try {
+        picked = await PhotoBridge.pickOriginal();
+      } on MissingPluginException {
+        final FilePickerResult? res = await FilePicker.platform.pickFiles(type: FileType.media, compressionQuality: 0);
+        final PlatformFile? f = res == null || res.files.isEmpty ? null : res.files.first;
+        if (f?.path != null) picked = PickedPhoto(f!.path!, f.name, false);
       }
-      await _openPicked(path, f.name);
+      if (picked == null) return;
+      await _openPicked(picked.path, picked.name);
     } catch (e) {
       if (mounted) setState(() => _loading = '');
       _say('Ouverture impossible : $e\nPour un RAW, utilisez « Depuis Fichiers ».');
