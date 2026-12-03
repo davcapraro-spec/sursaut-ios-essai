@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// « Depuis Photos » : rend le fichier d'ORIGINE de la photo choisie (un RAW reste un RAW : ARW, DNG...),
 /// sans passer par la conversion en JPEG du sélecteur habituel.
 @available(iOS 14.0, *)
-final class PhotoOriginalBridge: NSObject, PHPickerViewControllerDelegate {
+final class PhotoOriginalBridge: NSObject, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
   static let shared = PhotoOriginalBridge()
   private var pending: FlutterResult?
 
@@ -37,9 +37,10 @@ final class PhotoOriginalBridge: NSObject, PHPickerViewControllerDelegate {
   }
 
   private func pick(_ result: @escaping FlutterResult) {
-    if pending != nil {
-      result(FlutterError(code: "busy", message: "Le sélecteur de Photos est déjà ouvert.", details: nil))
-      return
+    // Un appel resté sans réponse (sélecteur fermé par glissement) ne doit pas bloquer les suivants.
+    if let old = pending {
+      pending = nil
+      old(nil)
     }
     guard let top = topController() else {
       result(FlutterError(code: "no_view", message: "Impossible d'ouvrir le sélecteur de Photos.", details: nil))
@@ -51,8 +52,16 @@ final class PhotoOriginalBridge: NSObject, PHPickerViewControllerDelegate {
     config.preferredAssetRepresentationMode = .current
     let picker = PHPickerViewController(configuration: config)
     picker.delegate = self
+    picker.presentationController?.delegate = self
     pending = result
     top.present(picker, animated: true)
+  }
+
+  /// Sélecteur fermé en le faisant glisser vers le bas : annulation.
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    guard let reply = pending else { return }
+    pending = nil
+    reply(nil)
   }
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
