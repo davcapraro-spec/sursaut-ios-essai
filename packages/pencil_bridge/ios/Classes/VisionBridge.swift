@@ -14,7 +14,7 @@ final class VisionBridge {
       name: "sursaut/vision/methods",
       binaryMessenger: registrar.messenger())
     channel.setMethodCallHandler { call, result in
-      guard call.method == "instanceMask" || call.method == "listPersons" || call.method == "faceParts" || call.method == "bodyParts" || call.method == "samEncode" || call.method == "samDecode" || call.method == "lamaStatus" || call.method == "lamaDownload" || call.method == "lamaFill" || call.method == "iterSeg" || call.method == "lamaBigStatus" || call.method == "lamaBigDownload" || call.method == "lamaBigFill" || call.method == "diffusionStatus" || call.method == "diffusionDownload" || call.method == "diffusionGenerate" || call.method == "progress" else {
+      guard call.method == "instanceMask" || call.method == "listPersons" || call.method == "faceParts" || call.method == "bodyParts" || call.method == "samEncode" || call.method == "samDecode" || call.method == "lamaStatus" || call.method == "lamaDownload" || call.method == "lamaFill" || call.method == "iterSeg" || call.method == "lamaBigStatus" || call.method == "lamaBigDownload" || call.method == "lamaBigFill" || call.method == "progress" else {
         result(FlutterMethodNotImplemented)
         return
       }
@@ -28,50 +28,6 @@ final class VisionBridge {
           return
         }
         IterativeSegBridge.segment(rgba: typed.data, width: w, height: h, points: pts) { out in
-          DispatchQueue.main.async { result(out) }
-        }
-        return
-      }
-      if call.method == "diffusionStatus" || call.method == "diffusionDownload" || call.method == "diffusionGenerate" {
-        guard #available(iOS 16.0, *) else {
-          result(["error": "La diffusion demande iPadOS 16 ou plus."])
-          return
-        }
-      }
-      if call.method == "diffusionStatus" {
-        guard #available(iOS 16.0, *) else { return }
-        result(DiffusionBridge.status())
-        return
-      }
-      if call.method == "diffusionDownload" {
-        guard #available(iOS 16.0, *) else { return }
-        DispatchQueue.global(qos: .userInitiated).async {
-          let out = DiffusionBridge.download()
-          DispatchQueue.main.async { result(out) }
-        }
-        return
-      }
-      if call.method == "diffusionGenerate" {
-        guard #available(iOS 16.0, *) else { return }
-        guard let a = call.arguments as? [String: Any],
-          let img = a["rgba"] as? FlutterStandardTypedData,
-          let msk = a["mask"] as? FlutterStandardTypedData
-        else {
-          result(["error": "Image ou masque manquant pour la diffusion."])
-          return
-        }
-        let imgData = img.data
-        let mskData = msk.data
-        let prompt = (a["prompt"] as? String) ?? ""
-        let negative = (a["negative"] as? String) ?? ""
-        let steps = (a["steps"] as? Int) ?? 25
-        let guidance = (a["guidance"] as? Double) ?? 5.0
-        let seed = (a["seed"] as? Int) ?? 1
-        let units = (a["units"] as? String) ?? "cpuAndGPU"
-        let scheduler = (a["scheduler"] as? String) ?? "ddim"
-        DispatchQueue.global(qos: .userInitiated).async {
-          let out = DiffusionBridge.generate(
-            rgba: imgData, mask: mskData, prompt: prompt, negative: negative, steps: steps, guidance: guidance, seed: seed, units: units, scheduler: scheduler)
           DispatchQueue.main.async { result(out) }
         }
         return
