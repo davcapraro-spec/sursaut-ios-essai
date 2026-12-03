@@ -72,6 +72,14 @@ Future<Uint8List> _encodeJpeg(Uint8List rgba, int w, int h) {
   });
 }
 
+/// Copie de morceaux de la photo dans un fil séparé. Fonction autonome (comme [_encodeJpeg]) : le fil ne reçoit que les pixels,
+/// jamais l'écran, que Dart ne peut pas lui envoyer.
+Future<Uint8List?> _exemplarInIsolate(Uint8List crop, Uint8List mask, int side, int seed) {
+  final Uint8List c = Uint8List.fromList(crop);
+  final Uint8List m = Uint8List.fromList(mask);
+  return Isolate.run(() => exemplarFill(c, m, side: side, seed: seed));
+}
+
 class _DevelopPageState extends State<DevelopPage> {
   late final EngineInfo _info;
   PhotoEngine? _photo;
@@ -947,8 +955,7 @@ class _DevelopPageState extends State<DevelopPage> {
               VisionDiffusion r;
               try {
                 if (copyMode) {
-                  final int sd = seed;
-                  final Uint8List? filledCopy = await Isolate.run(() => exemplarFill(crop, mask, side: n, seed: sd));
+                  final Uint8List? filledCopy = await _exemplarInIsolate(crop, mask, n, seed);
                   r = filledCopy == null
                       ? const VisionDiffusion(error: 'Copie de texture impossible : zone trop grande ou pas assez de photo autour.')
                       : VisionDiffusion(rgba: filledCopy, report: 'Copie de morceaux de la photo', totalMs: sw.elapsedMilliseconds.toDouble());
@@ -978,6 +985,15 @@ class _DevelopPageState extends State<DevelopPage> {
                     scheduler: scheduler,
                   );
                 }
+              } catch (e) {
+                tick.cancel();
+                if (context.mounted) {
+                  setLocal(() {
+                    busy = false;
+                    info = 'Erreur : $e';
+                  });
+                }
+                return;
               } finally {
                 tick.cancel();
               }
