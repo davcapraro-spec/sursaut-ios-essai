@@ -645,8 +645,11 @@ pub fn denoise(img: &Img, r: &Recipe) -> Img {
         let l = lum(&x);
         let rad = denoise_luma_radius(long_side);
         let lb = blur_frac(&l, w, h, rad);
-        // « Détail » : plus il est haut, plus le seuil de contour est bas (on épargne davantage de petits détails)
-        let sigma = (0.005 + 0.08 * a) * (1.6 - 1.2 * detail);
+        // « Détail » : plus il est haut, plus le seuil de contour est bas (on épargne davantage de petits détails).
+        // Le seuil ne grandit que peu avec le curseur (0,012 à 0,032, avant 0,005 à 0,085) : un seuil qui grandit beaucoup
+        // fait passer les vrais détails pour du bruit et rend la photo floue dès 50 (retour de David, 03/12/2026, RAW de l'A7 IV).
+        // Une mesure du bruit de la photo serait plus juste, mais elle varierait d'une bande à l'autre de l'export : seuil fixe retenu.
+        let sigma = (0.012 + 0.02 * a) * (1.6 - 1.2 * detail);
         x.par_chunks_mut(3).enumerate().for_each(|(i, p)| {
             let d = l[i] - lb[i];
             let e = d / sigma;
