@@ -904,6 +904,7 @@ class _DevelopPageState extends State<DevelopPage> {
       };
       String material = 'Auto';
       bool advanced = false;
+      bool copyMode = false; // false : diffusion ; true : copie de morceaux de la photo (aucun objet inventé)
       final TextEditingController promptCtl = TextEditingController(text: materials['Auto']![1]);
       final TextEditingController negCtl = TextEditingController(text: 'person, people, face, text, watermark, blurry, object, logo, cup, feather, bowl, toy, sofa, couch, pillow, cushion, bright light');
       int steps = 15;
@@ -945,30 +946,38 @@ class _DevelopPageState extends State<DevelopPage> {
               });
               VisionDiffusion r;
               try {
-                if (!await VisionBridge.diffusionPresent()) {
-                  final String? e = await VisionBridge.diffusionDownload();
-                  if (e != null) {
-                    tick.cancel();
-                    if (context.mounted) {
-                      setLocal(() {
-                        busy = false;
-                        info = e;
-                      });
+                if (copyMode) {
+                  final int sd = seed;
+                  final Uint8List? filledCopy = await Isolate.run(() => exemplarFill(crop, mask, side: n, seed: sd));
+                  r = filledCopy == null
+                      ? const VisionDiffusion(error: 'Copie de texture impossible : zone trop grande ou pas assez de photo autour.')
+                      : VisionDiffusion(rgba: filledCopy, report: 'Copie de morceaux de la photo', totalMs: sw.elapsedMilliseconds.toDouble());
+                } else {
+                  if (!await VisionBridge.diffusionPresent()) {
+                    final String? e = await VisionBridge.diffusionDownload();
+                    if (e != null) {
+                      tick.cancel();
+                      if (context.mounted) {
+                        setLocal(() {
+                          busy = false;
+                          info = e;
+                        });
+                      }
+                      return;
                     }
-                    return;
                   }
+                  r = await VisionBridge.diffusionGenerate(
+                    crop,
+                    mask,
+                    prompt: promptCtl.text,
+                    negative: negCtl.text,
+                    steps: steps,
+                    guidance: guidance,
+                    seed: seed,
+                    units: units,
+                    scheduler: scheduler,
+                  );
                 }
-                r = await VisionBridge.diffusionGenerate(
-                  crop,
-                  mask,
-                  prompt: promptCtl.text,
-                  negative: negCtl.text,
-                  steps: steps,
-                  guidance: guidance,
-                  seed: seed,
-                  units: units,
-                  scheduler: scheduler,
-                );
               } finally {
                 tick.cancel();
               }
@@ -976,8 +985,10 @@ class _DevelopPageState extends State<DevelopPage> {
               final Uint8List? out = r.rgba;
               if (out != null) {
                 final Uint8List comp = Uint8List(n * n * 4);
-                final Uint8List fixed = fix ? matchBoundary(crop, mask, out, side: n, interior: light) : out;
-                final Uint8List src = grain > 0
+                // Luminosité et contraste de la photo autour d'abord, puis le recollage du bord et de l'éclairage d'ensemble.
+                final Uint8List ringed = fix ? matchRing(crop, mask, out, side: n) : out;
+                final Uint8List fixed = fix ? matchBoundary(crop, mask, ringed, side: n, interior: light) : ringed;
+                final Uint8List src = grain > 0 && !copyMode
                     ? mixPixels(fixed, restoreTexture(crop, mask, fixed, side: n) ?? matchGrain(crop, mask, fixed, side: n), grain)
                     : fixed;
                 final Uint8List alpha = fix ? alphaSoft : alphaHard;
@@ -998,7 +1009,11 @@ class _DevelopPageState extends State<DevelopPage> {
                 busy = false;
                 if (img != null) {
                   results.add(img);
-                  captions.add('Graine $seed · $steps pas · ${scheduler == 'dpm' ? 'DPM++' : 'DDIM'} · échelle ${guidance.toStringAsFixed(1)}${fix ? ' · teinte corrigée, éclairage ${(light * 100).round()} %' : ''} · grain ${(grain * 100).round()} %\n${r.report}');
+                  final String how = copyMode
+                      ? 'copie de la photo'
+                      : '$steps pas · ${scheduler == 'dpm' ? 'DPM++' : 'DDIM'} · échelle ${guidance.toStringAsFixed(1)}';
+                  final String fixText = fix ? ' · teinte corrigée, éclairage ${(light * 100).round()} %' : '';
+                  captions.add('Graine $seed · $how$fixText · grain ${(grain * 100).round()} %\n${r.report}');
                   seed++;
                   info = 'Terminé : ${(r.totalMs / 1000).toStringAsFixed(1)} s, mémoire au pic ${r.peakMB.round()} Mo.';
                 } else {
@@ -1024,6 +1039,17 @@ class _DevelopPageState extends State<DevelopPage> {
                         Text('$progressText · $elapsedS s', style: const TextStyle(fontSize: 12, color: Colors.white70)),
                       ],
                       const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          const Text('Méthode :', style: TextStyle(fontSize: 12)),
+                          ChoiceChip(label: const Text('Copie de la photo'), selected: copyMode, onSelected: busy ? null : (_) => setLocal(() => copyMode = true)),
+                          ChoiceChip(label: const Text('Diffusion (IA)'), selected: !copyMode, onSelected: busy ? null : (_) => setLocal(() => copyMode = false)),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
                       Wrap(
                         spacing: 8,
                         runSpacing: 4,

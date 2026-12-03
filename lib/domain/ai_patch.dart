@@ -604,3 +604,206 @@ bool aiPatchesEqual(List<AiPatch> a, List<AiPatch> b) {
 }
 
 List<AiPatch> copyAiPatches(List<AiPatch> l) => <AiPatch>[for (final AiPatch p in l) p];
+
+/// Recale la luminosité moyenne ET le contraste du remplissage sur ceux de la photo juste autour de la zone (couronne comme [matchColor]).
+/// Sur la luminance seulement : la teinte du remplissage n'est pas touchée. Le gain de contraste est limité à [0,6 ; 1,6] et l'écart de moyenne à
+/// [maxShift] niveaux. [amount] (0 à 1) : part de la correction appliquée. Rend une copie de [filled] (inchangée si la couronne ou la zone est trop petite).
+Uint8List matchRing(Uint8List orig, Uint8List mask, Uint8List filled, {int side = kLamaSide, double amount = 1.0, double maxShift = 50}) {
+  final double sc = side / kLamaSide;
+  final Uint8List near = growMask(mask, (30 * sc).round(), side: side);
+  final Uint8List tight = growMask(mask, (6 * sc).round(), side: side);
+  final Uint8List out = Uint8List.fromList(filled);
+  double sr = 0, sr2 = 0, sf = 0, sf2 = 0;
+  int cr = 0, cf = 0;
+  for (int i = 0; i < side * side; i++) {
+    if (near[i] > 0 && tight[i] == 0) {
+      final double y = 0.2126 * orig[i * 4] + 0.7152 * orig[i * 4 + 1] + 0.0722 * orig[i * 4 + 2];
+      sr += y;
+      sr2 += y * y;
+      cr++;
+    } else if (mask[i] > 127) {
+      final double y = 0.2126 * filled[i * 4] + 0.7152 * filled[i * 4 + 1] + 0.0722 * filled[i * 4 + 2];
+      sf += y;
+      sf2 += y * y;
+      cf++;
+    }
+  }
+  if (cr < 200 || cf < 50) return out;
+  final double mr = sr / cr, mf = sf / cf;
+  final double dr = math.sqrt(math.max(0, sr2 / cr - mr * mr));
+  final double df = math.sqrt(math.max(0, sf2 / cf - mf * mf));
+  final double k = df < 1e-3 ? 1.0 : (dr / df).clamp(0.6, 1.6).toDouble();
+  final double a = amount.clamp(0.0, 1.0).toDouble();
+  for (int i = 0; i < side * side; i++) {
+    if (mask[i] <= 127) continue;
+    final double y = 0.2126 * filled[i * 4] + 0.7152 * filled[i * 4 + 1] + 0.0722 * filled[i * 4 + 2];
+    final double target = mr + (y - mf) * k;
+    final double d = ((target - y) * a).clamp(-maxShift, maxShift).toDouble();
+    for (int c = 0; c < 3; c++) {
+      out[i * 4 + c] = (out[i * 4 + c] + d).round().clamp(0, 255).toInt();
+    }
+  }
+  return out;
+}
+
+/// Remplissage par copie de morceaux de la photo (méthode « exemplar », comme Criminisi) : la zone est comblée du bord vers le centre ; pour chaque
+/// morceau de [half] x 2 + 1 pixels de côté, on cherche dans la photo (hors zone) le morceau qui ressemble le plus à ce qui est déjà connu autour,
+/// et on le recopie. La texture, les plis et la lumière viennent donc de la photo elle-même : aucun objet inventé. [seed] change les tirages
+/// (une autre variante). [candidates] : nombre de morceaux essayés par endroit. Rend une image RVBA de même taille que [orig]
+/// (null si la zone est vide, trop grande ou sans assez de photo autour).
+Uint8List? exemplarFill(Uint8List orig, Uint8List mask, {int side = kLamaSide, int half = 5, int candidates = 600, int seed = 1}) {
+  final int n = side;
+  final Uint8List known = Uint8List(n * n);
+  int holes = 0;
+  for (int i = 0; i < n * n; i++) {
+    if (mask[i] > 127) {
+      holes++;
+    } else {
+      known[i] = 1;
+    }
+  }
+  if (holes == 0 || holes > (n * n * 0.6).round()) return null;
+  // Somme cumulée des pixels de la zone, pour savoir si un morceau touche la zone.
+  final Int32List ps = Int32List((n + 1) * (n + 1));
+  for (int y = 0; y < n; y++) {
+    for (int x = 0; x < n; x++) {
+      ps[(y + 1) * (n + 1) + x + 1] = (mask[y * n + x] > 127 ? 1 : 0) + ps[y * (n + 1) + x + 1] + ps[(y + 1) * (n + 1) + x] - ps[y * (n + 1) + x];
+    }
+  }
+  int holeIn(int x0, int y0, int x1, int y1) =>
+      ps[(y1 + 1) * (n + 1) + x1 + 1] - ps[y0 * (n + 1) + x1 + 1] - ps[(y1 + 1) * (n + 1) + x0] + ps[y0 * (n + 1) + x0];
+  final List<int> sources = <int>[];
+  for (int y = half; y < n - half; y++) {
+    for (int x = half; x < n - half; x++) {
+      if (holeIn(x - half, y - half, x + half, y + half) == 0) sources.add(y * n + x);
+    }
+  }
+  if (sources.length < 100) return null;
+  final Uint8List out = Uint8List.fromList(orig);
+  final Float32List conf = Float32List(n * n);
+  for (int i = 0; i < n * n; i++) {
+    conf[i] = known[i].toDouble();
+  }
+  int state = (seed * 2654435761 + 12345) & 0x7fffffff;
+  int rnd(int bound) {
+    state = (state * 1103515245 + 12345) & 0x7fffffff;
+    return (state >> 8) % bound;
+  }
+
+  final int reach = (n * 0.3).round(); // les morceaux sont cherchés près de l'endroit à remplir (même lumière, même texture)
+  int remaining = holes;
+  final List<int> offs = <int>[];
+  for (int round = 0; round < 400 && remaining > 0; round++) {
+    final List<int> front = <int>[];
+    final List<double> prio = <double>[];
+    for (int y = 0; y < n; y++) {
+      for (int x = 0; x < n; x++) {
+        final int i = y * n + x;
+        if (known[i] == 1) continue;
+        if (!((x > 0 && known[i - 1] == 1) || (x < n - 1 && known[i + 1] == 1) || (y > 0 && known[i - n] == 1) || (y < n - 1 && known[i + n] == 1))) continue;
+        double s = 0;
+        int c = 0;
+        for (int dy = -half; dy <= half; dy++) {
+          final int yy = y + dy;
+          if (yy < 0 || yy >= n) continue;
+          for (int dx = -half; dx <= half; dx++) {
+            final int xx = x + dx;
+            if (xx < 0 || xx >= n) continue;
+            s += conf[yy * n + xx];
+            c++;
+          }
+        }
+        front.add(i);
+        prio.add(s / c);
+      }
+    }
+    if (front.isEmpty) break;
+    final List<int> order = List<int>.generate(front.length, (int k) => k)..sort((int a, int b) => prio[b].compareTo(prio[a]));
+    for (final int k in order) {
+      final int p = front[k];
+      if (known[p] == 1) continue;
+      final int px = p % n, py = p ~/ n;
+      // Les pixels connus du morceau à remplir : ce que le morceau copié doit ressembler.
+      offs.clear();
+      for (int dy = -half; dy <= half; dy++) {
+        final int yy = py + dy;
+        if (yy < 0 || yy >= n) continue;
+        for (int dx = -half; dx <= half; dx++) {
+          final int xx = px + dx;
+          if (xx < 0 || xx >= n) continue;
+          if (known[yy * n + xx] == 1) offs.add(dy * n + dx);
+        }
+      }
+      int best = -1;
+      double bestCost = double.infinity;
+      int tries = 0, tested = 0;
+      while (tested < candidates && tries < candidates * 6) {
+        tries++;
+        final int s = sources[rnd(sources.length)];
+        final int sx = s % n, sy = s ~/ n;
+        if ((sx - px).abs() > reach || (sy - py).abs() > reach) continue;
+        tested++;
+        double cost = 0;
+        for (final int o in offs) {
+          final int a = (p + o) * 4, b = (s + o) * 4;
+          final double dr = (out[a] - orig[b]).toDouble(), dg = (out[a + 1] - orig[b + 1]).toDouble(), db = (out[a + 2] - orig[b + 2]).toDouble();
+          cost += dr * dr + dg * dg + db * db;
+          if (cost >= bestCost) break;
+        }
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = s;
+        }
+      }
+      if (best < 0) continue;
+      final double c0 = prio[k];
+      for (int dy = -half; dy <= half; dy++) {
+        final int yy = py + dy;
+        if (yy < 0 || yy >= n) continue;
+        for (int dx = -half; dx <= half; dx++) {
+          final int xx = px + dx;
+          if (xx < 0 || xx >= n) continue;
+          final int q = yy * n + xx;
+          if (known[q] == 1) continue;
+          final int a = q * 4, b = (best + dy * n + dx) * 4;
+          out[a] = orig[b];
+          out[a + 1] = orig[b + 1];
+          out[a + 2] = orig[b + 2];
+          out[a + 3] = 255;
+          known[q] = 1;
+          conf[q] = c0;
+          remaining--;
+        }
+      }
+    }
+  }
+  // Pixels restés vides (aucun morceau trouvé) : on étale la couleur voisine, de proche en proche.
+  for (int pass = 0; pass < n && remaining > 0; pass++) {
+    final List<int> todo = <int>[];
+    for (int i = 0; i < n * n; i++) {
+      if (known[i] == 1) continue;
+      final int x = i % n, y = i ~/ n;
+      final int from = (x > 0 && known[i - 1] == 1)
+          ? i - 1
+          : (x < n - 1 && known[i + 1] == 1)
+              ? i + 1
+              : (y > 0 && known[i - n] == 1)
+                  ? i - n
+                  : (y < n - 1 && known[i + n] == 1)
+                      ? i + n
+                      : -1;
+      if (from < 0) continue;
+      out[i * 4] = out[from * 4];
+      out[i * 4 + 1] = out[from * 4 + 1];
+      out[i * 4 + 2] = out[from * 4 + 2];
+      out[i * 4 + 3] = 255;
+      todo.add(i);
+    }
+    for (final int i in todo) {
+      known[i] = 1;
+      remaining--;
+    }
+    if (todo.isEmpty) break;
+  }
+  return out;
+}

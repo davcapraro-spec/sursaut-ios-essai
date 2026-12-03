@@ -27,6 +27,7 @@ Uint8List _block(int pw, int ph, int x0, int y0, int x1, int y1) {
 }
 
 void main() {
+  exemplarTests();
   test('fenêtre : autour de la zone, dans la photo, au moins la taille minimale', () {
     final Uint8List plane = _block(100, 100, 40, 40, 50, 50);
     final AiWindow? win = aiWindow(plane, 100, 100, 2000, 2000);
@@ -293,5 +294,89 @@ void main() {
     expect(h.currentPatches, isEmpty);
     h.redo();
     expect(h.currentPatches.length, 1);
+  });
+}
+
+void exemplarTests() {
+  group('copie de morceaux et recalage de la couronne', () {
+    const int n = 48;
+    Uint8List stripes() {
+      final Uint8List px = Uint8List(n * n * 4);
+      for (int y = 0; y < n; y++) {
+        for (int x = 0; x < n; x++) {
+          final int v = (y % 4 < 2) ? 200 : 50;
+          final int i = (y * n + x) * 4;
+          px[i] = v;
+          px[i + 1] = v;
+          px[i + 2] = v;
+          px[i + 3] = 255;
+        }
+      }
+      return px;
+    }
+
+    Uint8List hole() {
+      final Uint8List m = Uint8List(n * n);
+      for (int y = 18; y < 30; y++) {
+        for (int x = 18; x < 30; x++) {
+          m[y * n + x] = 255;
+        }
+      }
+      return m;
+    }
+
+    test('exemplarFill : des rayures continuent dans la zone, rien hors de la zone ne change', () {
+      final Uint8List orig = stripes();
+      final Uint8List mask = hole();
+      final Uint8List broken = Uint8List.fromList(orig);
+      for (int i = 0; i < n * n; i++) {
+        if (mask[i] > 127) {
+          broken[i * 4] = 0;
+          broken[i * 4 + 1] = 255;
+          broken[i * 4 + 2] = 0;
+        }
+      }
+      final Uint8List? out = exemplarFill(broken, mask, side: n, half: 3, candidates: 400, seed: 1);
+      expect(out, isNotNull);
+      int good = 0, total = 0;
+      for (int i = 0; i < n * n; i++) {
+        if (mask[i] > 127) {
+          total++;
+          if (out![i * 4] == orig[i * 4] && out[i * 4 + 1] == orig[i * 4 + 1]) good++;
+        } else {
+          expect(out![i * 4], orig[i * 4]);
+        }
+      }
+      expect(good / total, greaterThan(0.85));
+    });
+
+    test('exemplarFill : zone vide ou presque toute la photo : null', () {
+      final Uint8List orig = stripes();
+      expect(exemplarFill(orig, Uint8List(n * n), side: n, half: 3), isNull);
+      expect(exemplarFill(orig, Uint8List.fromList(List<int>.filled(n * n, 255)), side: n, half: 3), isNull);
+    });
+
+    test('matchRing : une zone trop sombre rejoint la luminosité de la couronne', () {
+      const int s = 128;
+      final Uint8List orig = Uint8List(s * s * 4);
+      final Uint8List filled = Uint8List(s * s * 4);
+      final Uint8List mask = Uint8List(s * s);
+      for (int y = 0; y < s; y++) {
+        for (int x = 0; x < s; x++) {
+          final int i = y * s + x;
+          final bool inside = x >= 44 && x < 84 && y >= 44 && y < 84;
+          if (inside) mask[i] = 255;
+          for (int c = 0; c < 3; c++) {
+            orig[i * 4 + c] = 120;
+            filled[i * 4 + c] = inside ? 70 : 120;
+          }
+          orig[i * 4 + 3] = 255;
+          filled[i * 4 + 3] = 255;
+        }
+      }
+      final Uint8List out = matchRing(orig, mask, filled, side: s);
+      expect(out[(64 * s + 64) * 4], closeTo(120, 2));
+      expect(out[(5 * s + 5) * 4], 120);
+    });
   });
 }
