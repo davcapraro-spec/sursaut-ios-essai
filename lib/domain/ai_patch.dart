@@ -397,12 +397,30 @@ Uint8List? restoreTexture(Uint8List orig, Uint8List mask, Uint8List filled, {int
   final List<Float64List> f = <Float64List>[
     for (int c = 0; c < 3; c++) _integral(n, (int i) => filled[i * 4 + c].toDouble()),
   ];
-  final List<int> cands = <int>[];
-  for (int y = 0; y + bs <= n; y += 4) {
-    for (int x = 0; x + bs <= n; x += 4) {
-      if (_boxSum(inGrown, n, x, y, bs, bs) == 0) cands.add(y * n + x);
+  // Boîte de la zone : la texture est d'abord cherchée dans une bande autour d'elle (le tissu voisin ressemble au tissu manquant) ;
+  // si la bande offre trop peu de blocs, on élargit à toute la fenêtre.
+  int zx0 = n, zy0 = n, zx1 = -1, zy1 = -1;
+  for (int y = 0; y < n; y++) {
+    for (int x = 0; x < n; x++) {
+      if (mask[y * n + x] > 127) {
+        if (x < zx0) zx0 = x;
+        if (x > zx1) zx1 = x;
+        if (y < zy0) zy0 = y;
+        if (y > zy1) zy1 = y;
+      }
     }
   }
+  final List<int> all = <int>[];
+  final List<int> near = <int>[];
+  final int margin = math.max(bs * 4, ((zx1 - zx0 + 1 > zy1 - zy0 + 1 ? zx1 - zx0 + 1 : zy1 - zy0 + 1) * 0.6).round());
+  for (int y = 0; y + bs <= n; y += 4) {
+    for (int x = 0; x + bs <= n; x += 4) {
+      if (_boxSum(inGrown, n, x, y, bs, bs) != 0) continue;
+      all.add(y * n + x);
+      if (x + bs > zx0 - margin && x < zx1 + 1 + margin && y + bs > zy0 - margin && y < zy1 + 1 + margin) near.add(y * n + x);
+    }
+  }
+  final List<int> cands = near.length >= 50 ? near : all;
   if (cands.length < 50) return null;
   int seed = 54321;
   int rnd(int k) {
