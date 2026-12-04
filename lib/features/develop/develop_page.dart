@@ -18,6 +18,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../engine/engine.dart';
 import '../../domain/ai_masks.dart';
 import '../../domain/ai_patch.dart';
+import '../../domain/brush_snap.dart';
 import '../../common/app_version.dart';
 import '../../domain/crop_math.dart';
 import '../../domain/body_parts.dart';
@@ -573,6 +574,7 @@ class _DevelopPageState extends State<DevelopPage> {
   bool _rmErase = false; // le pinceau gomme
   bool _rmHas = false; // la zone contient quelque chose
   double _rmBrushR = 0.02; // rayon du pinceau, fraction du grand côté
+  bool _rmSnap = false; // « Accrocher aux bords » : le trait ne garde que ce qui ressemble à la couleur sous son centre
   String _rmInfo = '';
 
   /// Photo montrée : l'original avec les rustines gardées (et le résultat en attente, sauf en « Avant »).
@@ -652,12 +654,12 @@ class _DevelopPageState extends State<DevelopPage> {
     });
   }
 
-  /// Plan de la zone (1024 px sur le grand côté), créé au premier trait.
+  /// Plan de la zone (2048 px sur le grand côté), créé au premier trait.
   void _rmAlloc() {
     if (_rmPlane != null) return;
     final bool wide = _w >= _h;
-    _rmPw = wide ? 1024 : math.max(64, (1024 * _w / _h).round());
-    _rmPh = wide ? math.max(64, (1024 * _h / _w).round()) : 1024;
+    _rmPw = wide ? 2048 : math.max(64, (2048 * _w / _h).round());
+    _rmPh = wide ? math.max(64, (2048 * _h / _w).round()) : 2048;
     _rmPlane = Uint8List(_rmPw * _rmPh);
   }
 
@@ -681,6 +683,11 @@ class _DevelopPageState extends State<DevelopPage> {
     final Uint8List plane = _rmPlane!;
     final double rad = math.max(1.5, _rmBrushR * math.max(_rmPw, _rmPh));
     final int v = _rmErase ? 0 : 255;
+    final bool snap = _rmSnap && !_rmErase && _srcRgba != null;
+    final Uint8List? before = snap ? Uint8List.fromList(plane) : null;
+    final Uint8List? st = snap ? Uint8List(plane.length) : null;
+    final Uint8List? core = snap ? Uint8List(plane.length) : null;
+    final double cr = rad * 0.4;
     void stamp(double fx, double fy) {
       final double cx = fx * _rmPw, cy = fy * _rmPh;
       final int x0 = math.max(0, (cx - rad).floor()), x1 = math.min(_rmPw - 1, (cx + rad).ceil());
@@ -688,7 +695,14 @@ class _DevelopPageState extends State<DevelopPage> {
       for (int y = y0; y <= y1; y++) {
         for (int x = x0; x <= x1; x++) {
           final double dx = x + 0.5 - cx, dy = y + 0.5 - cy;
-          if (dx * dx + dy * dy <= rad * rad) plane[y * _rmPw + x] = v;
+          final double d2 = dx * dx + dy * dy;
+          if (d2 <= rad * rad) {
+            plane[y * _rmPw + x] = v;
+            if (st != null) {
+              st[y * _rmPw + x] = 255;
+              if (d2 <= cr * cr) core![y * _rmPw + x] = 255;
+            }
+          }
         }
       }
     }
@@ -702,6 +716,12 @@ class _DevelopPageState extends State<DevelopPage> {
         stamp(prev[0] + (q[0] - prev[0]) * k / n, prev[1] + (q[1] - prev[1]) * k / n);
       }
       prev = q;
+    }
+    if (snap) {
+      final Uint8List ok = snapStroke(rgba: _srcRgba!, w: _w, h: _h, pw: _rmPw, ph: _rmPh, stroke: st!, core: core!);
+      for (int i = 0; i < plane.length; i++) {
+        if (st[i] > 127 && ok[i] == 0) plane[i] = before![i];
+      }
     }
     int covered = 0;
     for (final int b in plane) {
@@ -1006,6 +1026,12 @@ class _DevelopPageState extends State<DevelopPage> {
           children: <Widget>[
             ChoiceChip(label: const Text('Peindre'), selected: !_rmErase, onSelected: (_) => setState(() => _rmErase = false)),
             ChoiceChip(label: const Text('Gommer'), selected: _rmErase, onSelected: (_) => setState(() => _rmErase = true)),
+            FilterChip(
+              avatar: const Icon(Icons.auto_fix_high, size: 18),
+              label: const Text('Accrocher aux bords'),
+              selected: _rmSnap,
+              onSelected: (bool on) => setState(() => _rmSnap = on),
+            ),
           ],
         ),
         _slideRow('Taille', _rmBrushR / 0.0005, 2, 200, (_rmBrushR / 0.0005).round().toString(),
