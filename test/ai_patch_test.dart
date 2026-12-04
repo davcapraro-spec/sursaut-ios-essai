@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -299,6 +300,45 @@ void main() {
 
 void ringTests() {
   group('recalage de la couronne', () {
+    test('restoreTexture : une zone lisse reprend du grain de la photo autour', () {
+      const int s = 128;
+      final Uint8List orig = Uint8List(s * s * 4);
+      final Uint8List filled = Uint8List(s * s * 4);
+      final Uint8List mask = Uint8List(s * s);
+      int seed = 777;
+      int rnd() {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return seed % 21 - 10; // bruit de -10 à +10
+      }
+      for (int y = 0; y < s; y++) {
+        for (int x = 0; x < s; x++) {
+          final int i = y * s + x;
+          final bool inside = x >= 44 && x < 84 && y >= 44 && y < 84;
+          if (inside) mask[i] = 255;
+          final int v = 120 + rnd();
+          for (int c = 0; c < 3; c++) {
+            orig[i * 4 + c] = v;
+            filled[i * 4 + c] = 120;
+          }
+          orig[i * 4 + 3] = 255;
+          filled[i * 4 + 3] = 255;
+        }
+      }
+      final Uint8List? out = restoreTexture(orig, mask, filled, side: s);
+      expect(out, isNotNull);
+      double sq = 0;
+      int cnt = 0;
+      for (int y = 50; y < 78; y++) {
+        for (int x = 50; x < 78; x++) {
+          final double d = out![(y * s + x) * 4] - 120.0;
+          sq += d * d;
+          cnt++;
+        }
+      }
+      // Bruit de départ : écart-type ≈ 6. La zone, plate au départ, doit retrouver une bonne part de ce grain.
+      expect(math.sqrt(sq / cnt), greaterThan(3.5));
+    });
+
     test('matchRing : une zone trop sombre rejoint la luminosité de la couronne', () {
       const int s = 128;
       final Uint8List orig = Uint8List(s * s * 4);

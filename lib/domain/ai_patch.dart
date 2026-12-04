@@ -444,10 +444,32 @@ Uint8List? restoreTexture(Uint8List orig, Uint8List mask, Uint8List filled, {int
       }
     }
   }
+  // Le fondu des blocs qui se recouvrent moyenne des textures différentes : le détail perd de l'amplitude et la zone paraît plus lisse que la
+  // photo. On le remet à l'amplitude mesurée sur la couronne autour de la zone (gain limité entre 1 et 1,5).
+  double zoneSq = 0, ringSq = 0;
+  int zoneN = 0, ringN = 0;
+  for (int i = 0; i < n * n; i++) {
+    if (mask[i] > 127) {
+      if (wsum[i] < 0.05) continue;
+      final double d = acc[i] / wsum[i];
+      zoneSq += d * d;
+      zoneN++;
+    } else if (grown[i] > 127) {
+      final double d = luma[i] - low[i];
+      ringSq += d * d;
+      ringN++;
+    }
+  }
+  double gain = 1;
+  if (zoneN > 50 && ringN > 50) {
+    final double sz = math.sqrt(zoneSq / zoneN);
+    final double sr = math.sqrt(ringSq / ringN);
+    if (sz > 0.3) gain = (sr / sz).clamp(1.0, 1.5).toDouble();
+  }
   final Uint8List out = Uint8List.fromList(filled);
   for (int i = 0; i < n * n; i++) {
     if (mask[i] <= 127 || wsum[i] < 0.05) continue;
-    final double d = (acc[i] / wsum[i]).clamp(-40.0, 40.0).toDouble();
+    final double d = (acc[i] / wsum[i] * gain).clamp(-40.0, 40.0).toDouble();
     for (int c = 0; c < 3; c++) {
       out[i * 4 + c] = (out[i * 4 + c] + d).round().clamp(0, 255).toInt();
     }
