@@ -339,6 +339,14 @@ void ringTests() {
       expect(math.sqrt(sq / cnt), greaterThan(3.5));
     });
 
+    test('subtractProtected : la zone protégée sort de la zone à remplir, le reste ne change pas', () {
+      final Uint8List mask = Uint8List.fromList(<int>[255, 255, 255, 0, 255, 0]);
+      final Uint8List protect = Uint8List.fromList(<int>[0, 255, 0, 255, 0, 0]);
+      final Uint8List out = subtractProtected(mask, protect);
+      expect(out, <int>[255, 0, 255, 0, 255, 0]);
+      expect(mask[1], 255); // l'original n'est pas modifié
+    });
+
     test('matchRing : une zone trop sombre rejoint la luminosité de la couronne', () {
       const int s = 128;
       final Uint8List orig = Uint8List(s * s * 4);

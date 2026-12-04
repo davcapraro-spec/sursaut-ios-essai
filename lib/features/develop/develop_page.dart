@@ -373,6 +373,9 @@ class _DevelopPageState extends State<DevelopPage> {
       _rmPending = null;
       _rmShowBefore = false;
       _rmPlane = null;
+      _rmProtect = null;
+      _rmProtectDone = null;
+      _samProtect = false;
       _rmHas = false;
       _samPts = <List<double>>[];
       _curves = _history.currentCurves;
@@ -559,6 +562,10 @@ class _DevelopPageState extends State<DevelopPage> {
   AiPatch? _rmPending; // résultat calculé, pas encore gardé
   bool _rmShowBefore = false;
   Uint8List? _rmPlane; // zone touchée (plan 255 = zone)
+  Uint8List? _rmProtect; // objets à GARDER (même taille que la zone ; 255 = protégé) : jamais effacés, même s'ils touchent la zone
+  Uint8List? _rmProtectDone; // protections déjà validées : le toucher en cours s'y ajoute
+  bool _samProtect = false; // les touchers de SAM désignent un objet à garder, pas à retirer
+  List<List<double>> _rmZonePts = <List<double>>[]; // points de la zone à retirer, mis de côté pendant qu'on protège
   int _rmPw = 0, _rmPh = 0;
   ui.Image? _rmArea; // la zone en rouge transparent, sur la photo
   int _rmMargin = 0; // marge ajoutée autour de la zone (0 à 4 crans)
@@ -605,6 +612,17 @@ class _DevelopPageState extends State<DevelopPage> {
         px[i * 4 + 3] = 120;
       }
     }
+    final Uint8List? keep = _rmProtect;
+    if (keep != null && keep.length == plane.length) {
+      for (int i = 0; i < keep.length; i++) {
+        if (keep[i] > 127) {
+          px[i * 4] = 40;
+          px[i * 4 + 1] = 200;
+          px[i * 4 + 2] = 90;
+          px[i * 4 + 3] = 140;
+        }
+      }
+    }
     final Completer<ui.Image> c = Completer<ui.Image>();
     ui.decodeImageFromPixels(px, _rmPw, _rmPh, ui.PixelFormat.rgba8888, c.complete);
     final ui.Image img = await c.future;
@@ -626,6 +644,9 @@ class _DevelopPageState extends State<DevelopPage> {
       _rmPending = null;
       _rmShowBefore = false;
       _rmPlane = null;
+      _rmProtect = null;
+      _rmProtectDone = null;
+      _samProtect = false;
       _rmHas = false;
       _rmInfo = '';
     });
@@ -700,6 +721,9 @@ class _DevelopPageState extends State<DevelopPage> {
       _rmTool = t;
       _rmErase = false;
       _rmPlane = null;
+      _rmProtect = null;
+      _rmProtectDone = null;
+      _samProtect = false;
       _rmHas = false;
       _rmInfo = '';
       _rmPending = null;
@@ -716,6 +740,9 @@ class _DevelopPageState extends State<DevelopPage> {
   void _rmExit() {
     _removeAi = false;
     _rmPlane = null;
+    _rmProtect = null;
+    _rmProtectDone = null;
+    _samProtect = false;
     _rmHas = false;
     _rmTool = 'brush';
     _rmErase = false;
@@ -772,7 +799,16 @@ class _DevelopPageState extends State<DevelopPage> {
       // La reconstruction part de la photo avec les suppressions déjà gardées : elles s'enchaînent sans se mélanger.
       final Uint8List base = _withPatches(rgba, _w, _h);
       final Uint8List crop = lamaCrop(base, _w, _h, win.x0, win.y0, win.side, outSide: n);
-      final Uint8List mask = growMask(aiWindowMask(plane, _rmPw, _rmPh, _w, _h, win, side: n), 3, side: n);
+      Uint8List mask = growMask(aiWindowMask(plane, _rmPw, _rmPh, _w, _h, win, side: n), 3, side: n);
+      final Uint8List? keep = _rmProtect;
+      if (keep != null && keep.length == _rmPw * _rmPh) {
+        // Les objets protégés sortent de la zone (après l'agrandissement du bord) : LaMa les voit comme du décor à conserver.
+        mask = subtractProtected(mask, growMask(aiWindowMask(keep, _rmPw, _rmPh, _w, _h, win, side: n), 2, side: n)); // +2 px de marge : le masque de SAM est précis à 256 px seulement
+        if (!mask.any((int v) => v > 127)) {
+          _say('Il ne reste rien à retirer : la zone est entièrement protégée.');
+          return;
+        }
+      }
       final VisionLama r = await VisionBridge.lamaBigFill(crop, mask, units: 'cpuOnly');
       if (!mounted) return;
       final Uint8List? filled = r.rgba;
@@ -815,6 +851,9 @@ class _DevelopPageState extends State<DevelopPage> {
       _patches = <AiPatch>[..._patches, p];
       _rmPending = null;
       _rmPlane = null;
+      _rmProtect = null;
+      _rmProtectDone = null;
+      _samProtect = false;
       _rmHas = false;
       _rmShowBefore = false;
       _rmInfo = 'Résultat gardé. Touchez un autre objet, ou changez d\'onglet.';
@@ -842,6 +881,9 @@ class _DevelopPageState extends State<DevelopPage> {
     setState(() {
       _rmPending = null;
       _rmPlane = null;
+      _rmProtect = null;
+      _rmProtectDone = null;
+      _samProtect = false;
       _rmHas = false;
       _rmShowBefore = false;
       _rmInfo = '';
@@ -861,6 +903,9 @@ class _DevelopPageState extends State<DevelopPage> {
       _patches = <AiPatch>[];
       _rmPending = null;
       _rmPlane = null;
+      _rmProtect = null;
+      _rmProtectDone = null;
+      _samProtect = false;
       _rmHas = false;
       _rmShowBefore = false;
       _rmInfo = 'Suppressions retirées : photo d\'origine rétablie.';
@@ -871,6 +916,36 @@ class _DevelopPageState extends State<DevelopPage> {
     unawaited(_rmMakeArea());
     _commit();
     await _reopenPhoto();
+  }
+
+  /// « Protéger un objet » : les prochains touchers désignent un objet à GARDER (barrette, jouet…) ; on revient à la zone à retirer en le décochant.
+  void _rmSetProtect(bool on) {
+    if (_aiBusy || _rmBusy) return;
+    setState(() {
+      if (on) {
+        _rmZonePts = <List<double>>[for (final List<double> q in _samPts) List<double>.of(q)];
+        _rmProtectDone = _rmProtect;
+        _samPts = <List<double>>[];
+        _samPlaneLast = null;
+        _rmInfo = 'Touchez l\'objet à GARDER : il restera intact.';
+      } else {
+        _samPts = _rmZonePts;
+        _rmZonePts = <List<double>>[];
+        _samPlaneLast = _rmPlane;
+        _rmInfo = '';
+      }
+      _samProtect = on;
+      _samAdd = true;
+    });
+  }
+
+  void _rmClearProtect() {
+    setState(() {
+      _rmProtect = null;
+      _rmProtectDone = null;
+      _rmInfo = 'Protections effacées.';
+    });
+    unawaited(_rmMakeArea());
   }
 
   Future<void> _rmToggleBefore(bool before) async {
@@ -943,6 +1018,14 @@ class _DevelopPageState extends State<DevelopPage> {
             ChoiceChip(label: const Text('+ Dans l\'objet'), selected: _samAdd, onSelected: (_) => setState(() => _samAdd = true)),
             ChoiceChip(label: const Text('− En dehors'), selected: !_samAdd, onSelected: (_) => setState(() => _samAdd = false)),
             ActionChip(label: const Text('Annuler le dernier point'), onPressed: _aiBusy || _samPts.length < 2 ? null : _samUndo),
+            FilterChip(
+              avatar: const Icon(Icons.shield_outlined, size: 18),
+              label: const Text('Protéger un objet'),
+              selected: _samProtect,
+              onSelected: _aiBusy || _rmBusy || hasResult || (!hasZone && !_samProtect) ? null : _rmSetProtect,
+            ),
+            if (_rmProtect != null)
+              ActionChip(label: const Text('Effacer les protections'), onPressed: _aiBusy || _rmBusy ? null : _rmClearProtect),
           ],
         ),
       const SizedBox(height: 8),
@@ -2492,6 +2575,22 @@ class _DevelopPageState extends State<DevelopPage> {
       }
       if (covered == 0) {
         _say('Rien n\'est sélectionné ici : touchez l\'objet.');
+        return;
+      }
+      if (_removeAi && _samProtect) {
+        // Objet à garder : s'ajoute aux protections déjà validées, la zone à retirer ne change pas.
+        final Uint8List? prev = _rmProtectDone;
+        final Uint8List union = prev != null && prev.length == plane.length ? Uint8List.fromList(prev) : Uint8List(plane.length);
+        for (int i = 0; i < plane.length; i++) {
+          if (plane[i] > 127) union[i] = 255;
+        }
+        setState(() {
+          _rmProtect = union;
+          _rmPw = pw;
+          _rmPh = ph;
+          _rmInfo = 'Objet protégé : ${(covered * 100 / plane.length).toStringAsFixed(1)} % de l\'image (en vert), il ne sera pas effacé.';
+        });
+        unawaited(_rmMakeArea());
         return;
       }
       if (_removeAi) {

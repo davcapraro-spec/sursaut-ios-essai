@@ -65,6 +65,16 @@ Uint8List aiWindowMask(Uint8List plane, int pw, int ph, int w, int h, AiWindow w
   return m;
 }
 
+/// Retire de [mask] (255 = à remplir) tout ce qui est protégé dans [protect] (même taille ; 255 = à garder). Rend une copie.
+Uint8List subtractProtected(Uint8List mask, Uint8List protect) {
+  final Uint8List out = Uint8List.fromList(mask);
+  final int n = math.min(mask.length, protect.length);
+  for (int i = 0; i < n; i++) {
+    if (protect[i] > 127) out[i] = 0;
+  }
+  return out;
+}
+
 /// Agrandit la zone de [r] pixels (le halo et le bord de l'objet partent avec lui).
 Uint8List growMask(Uint8List mask, int r, {int side = kLamaSide}) {
   if (r <= 0) return Uint8List.fromList(mask);
