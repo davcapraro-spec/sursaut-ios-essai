@@ -853,6 +853,26 @@ class _DevelopPageState extends State<DevelopPage> {
     if (hadPending) await _reopenPhoto();
   }
 
+  /// « Réinitialiser » de l'onglet Supprimer : retire toutes les suppressions gardées (et le résultat en attente) ; la photo redevient
+  /// celle d'avant les suppressions. Une étape d'annulation : le bouton d'annulation les remet.
+  Future<void> _patchesClear() async {
+    if (_patches.isEmpty && _rmPending == null) return;
+    setState(() {
+      _patches = <AiPatch>[];
+      _rmPending = null;
+      _rmPlane = null;
+      _rmHas = false;
+      _rmShowBefore = false;
+      _rmInfo = 'Suppressions retirées : photo d\'origine rétablie.';
+      _rmMargin = 0;
+      _samPts = <List<double>>[];
+      _samPlaneLast = null;
+    });
+    unawaited(_rmMakeArea());
+    _commit();
+    await _reopenPhoto();
+  }
+
   Future<void> _rmToggleBefore(bool before) async {
     if (_rmPending == null) return;
     setState(() => _rmShowBefore = before);
@@ -865,7 +885,7 @@ class _DevelopPageState extends State<DevelopPage> {
     final bool hasResult = _rmPending != null;
     final bool brush = _rmTool == 'brush';
     return <Widget>[
-      _groupTitle('SUPPRIMER (IA)', null),
+      _groupTitle('SUPPRIMER (IA)', ready && (_patches.isNotEmpty || _rmPending != null) ? () => unawaited(_patchesClear()) : null),
       SegmentedButton<bool>(
         showSelectedIcon: false,
         segments: const <ButtonSegment<bool>>[
