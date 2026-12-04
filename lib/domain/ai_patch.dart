@@ -419,7 +419,7 @@ Uint8List? restoreTexture(Uint8List orig, Uint8List mask, Uint8List filled, {int
       final List<double> want = <double>[for (int c = 0; c < 3; c++) _boxSum(f[c], n, tx, ty, bs, bs) / area];
       int best = -1;
       double bestD = 1e9;
-      for (int t = 0; t < 48; t++) {
+      for (int t = 0; t < 120; t++) {
         final int cand = cands[rnd(cands.length)];
         final int cx = cand % n, cy = cand ~/ n;
         double d = 0;
@@ -431,7 +431,7 @@ Uint8List? restoreTexture(Uint8List orig, Uint8List mask, Uint8List filled, {int
           best = cand;
         }
       }
-      if (best < 0 || bestD > 60) continue;
+      if (best < 0 || bestD > 150) continue;
       final int cx = best % n, cy = best ~/ n;
       for (int yy = 0; yy < bs; yy++) {
         for (int xx = 0; xx < bs; xx++) {
@@ -461,14 +461,30 @@ Uint8List? restoreTexture(Uint8List orig, Uint8List mask, Uint8List filled, {int
     }
   }
   double gain = 1;
+  double ringStd = 0;
+  if (ringN > 50) ringStd = math.sqrt(ringSq / ringN);
   if (zoneN > 50 && ringN > 50) {
     final double sz = math.sqrt(zoneSq / zoneN);
-    final double sr = math.sqrt(ringSq / ringN);
-    if (sz > 0.3) gain = (sr / sz).clamp(1.0, 1.5).toDouble();
+    if (sz > 0.3) gain = (ringStd / sz).clamp(1.0, 1.5).toDouble();
+  }
+  // Les blocs sans bon candidat laissaient des zones lisses aux bords droits : elles reçoivent au moins du grain à l'amplitude de la couronne.
+  final double fillStd = math.min(8.0, ringStd * 0.8);
+  int gseed = 4242;
+  double grnd() {
+    gseed = (gseed * 1103515245 + 12345) & 0x7fffffff;
+    return gseed / 0x7fffffff;
   }
   final Uint8List out = Uint8List.fromList(filled);
   for (int i = 0; i < n * n; i++) {
-    if (mask[i] <= 127 || wsum[i] < 0.05) continue;
+    if (mask[i] <= 127) continue;
+    if (wsum[i] < 0.05) {
+      if (fillStd < 0.4) continue;
+      final double g = (grnd() + grnd() + grnd() + grnd() - 2) * 1.7 * fillStd;
+      for (int c = 0; c < 3; c++) {
+        out[i * 4 + c] = (out[i * 4 + c] + g).round().clamp(0, 255).toInt();
+      }
+      continue;
+    }
     final double d = (acc[i] / wsum[i] * gain).clamp(-40.0, 40.0).toDouble();
     for (int c = 0; c < 3; c++) {
       out[i * 4 + c] = (out[i * 4 + c] + d).round().clamp(0, 255).toInt();
