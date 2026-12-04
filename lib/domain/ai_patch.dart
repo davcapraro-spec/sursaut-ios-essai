@@ -413,11 +413,13 @@ Uint8List? restoreTexture(Uint8List orig, Uint8List mask, Uint8List filled, {int
   final Float64List acc = Float64List(n * n);
   final Float64List wsum = Float64List(n * n);
   final double area = (bs * bs).toDouble();
+  final Map<int, int> used = <int, int>{};
   for (int ty = 0; ty + bs <= n; ty += step) {
     for (int tx = 0; tx + bs <= n; tx += step) {
       if (_boxSum(inMask, n, tx, ty, bs, bs) == 0) continue;
       final List<double> want = <double>[for (int c = 0; c < 3; c++) _boxSum(f[c], n, tx, ty, bs, bs) / area];
       int best = -1;
+      double bestScore = 1e9;
       double bestD = 1e9;
       for (int t = 0; t < 120; t++) {
         final int cand = cands[rnd(cands.length)];
@@ -426,13 +428,18 @@ Uint8List? restoreTexture(Uint8List orig, Uint8List mask, Uint8List filled, {int
         for (int c = 0; c < 3; c++) {
           d += (_boxSum(o[c], n, cx, cy, bs, bs) / area - want[c]).abs();
         }
-        if (d < bestD) {
+        // Un bloc source déjà beaucoup repris est pénalisé : sinon les mêmes petits motifs se répètent dans la zone.
+        final double score = d + 30.0 * (used[(cy ~/ bs) * 100000 + cx ~/ bs] ?? 0);
+        if (score < bestScore) {
+          bestScore = score;
           bestD = d;
           best = cand;
         }
       }
       if (best < 0 || bestD > 150) continue;
       final int cx = best % n, cy = best ~/ n;
+      final int usedKey = (cy ~/ bs) * 100000 + cx ~/ bs;
+      used[usedKey] = (used[usedKey] ?? 0) + 1;
       for (int yy = 0; yy < bs; yy++) {
         for (int xx = 0; xx < bs; xx++) {
           final double w = win[yy] * win[xx];
