@@ -14,6 +14,10 @@ on:
           - macos-15
           - macos-15-intel
           - macos-26-intel
+      testflight:
+        description: "Signer l'application (compte Apple Developer) et l'envoyer sur TestFlight (identifiant com.sursaut.app). Coché : en plus de l'ipa non signé. Décoché : comportement habituel."
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -201,6 +205,55 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -qr SursautEssai-non-signe.ipa Payload
           ls -lh SursautEssai-non-signe.ipa
+
+      # --- TestFlight (seulement si la case « testflight » est cochée) -------------------------------------------------
+      # Signature automatique avec la clé d'API App Store Connect (secrets ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8) : Xcode crée
+      # lui-même le certificat de distribution et le profil. Le numéro de build est le numéro d'exécution GitHub (toujours croissant).
+      - name: "TestFlight - archive signée"
+        if: ${{ inputs.testflight }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -e
+          test -n "$ASC_KEY_ID" && test -n "$ASC_ISSUER_ID" && test -n "$ASC_KEY_P8" || { echo "Secrets ASC_* manquants"; exit 1; }
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          printf '%s\n' "$ASC_KEY_P8" > "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = com.davidcapraro.sursautEssai;/PRODUCT_BUNDLE_IDENTIFIER = com.sursaut.app;/' ios/Runner.xcodeproj/project.pbxproj
+          grep -n "PRODUCT_BUNDLE_IDENTIFIER" ios/Runner.xcodeproj/project.pbxproj
+          xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
+            -archivePath build/Runner.xcarchive -destination 'generic/platform=iOS' \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM=3PT4SHJKP6 CODE_SIGN_STYLE=Automatic FLUTTER_BUILD_NUMBER=${{ github.run_number }} \
+            archive
+
+      - name: "TestFlight - envoi vers App Store Connect"
+        if: ${{ inputs.testflight }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -e
+          cat > ExportOptions.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>3PT4SHJKP6</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath build/Runner.xcarchive -exportOptionsPlist ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
       - uses: actions/upload-artifact@v4
         with:
