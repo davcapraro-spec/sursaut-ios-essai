@@ -33,6 +33,7 @@ import '../../domain/mask_tools.dart';
 import '../../domain/masks.dart';
 import '../../domain/shoot_info.dart';
 import '../../domain/photo_key.dart';
+import '../../domain/looks_store.dart';
 import '../../domain/presets.dart';
 import '../../domain/recipe_history.dart';
 import '../../domain/spots.dart';
@@ -138,6 +139,13 @@ class _DevelopPageState extends State<DevelopPage> {
   Map<String, double>? _presetBase;
   Map<String, CurvePoints> _presetBaseCurves = <String, CurvePoints>{};
   double _presetAmount = 1;
+  // Looks : favoris, looks de l'utilisateur, filtre, vignettes faites sur la photo ouverte.
+  Set<String> _favLooks = <String>{};
+  List<DevelopPreset> _userLooks = <DevelopPreset>[];
+  String _lookFilter = 'Tous';
+  final Map<String, ui.Image> _lookThumbs = <String, ui.Image>{};
+  Uint8List? _thumbSrc;
+  bool _thumbBusy = false;
 
   /// Objectif lu dans le RAW (nom, focale, ouverture) et profil trouvé dans la base, s'il existe.
   String? _lensName;
@@ -226,6 +234,7 @@ class _DevelopPageState extends State<DevelopPage> {
     super.initState();
     _info = EngineInfo.probe();
     _loadPrefs();
+    _loadLooks();
     final String? first = widget.openPath;
     if (first != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -1879,6 +1888,10 @@ class _DevelopPageState extends State<DevelopPage> {
     _photo?.close();
     _shown?.dispose();
     _beforeImg?.dispose();
+    for (final ui.Image i in _lookThumbs.values) {
+      i.dispose();
+    }
+    _lookThumbs.clear();
     super.dispose();
   }
 
@@ -2159,11 +2172,7 @@ class _DevelopPageState extends State<DevelopPage> {
       if (amount <= 0) {
         _curves.addAll(_presetBaseCurves); // retour à l'état d'avant, courbes comprises
       }
-      final CurvePoints? c = p.curve == null ? null : curveByName(p.curve!);
-      if (c != null && amount > 0) {
-        final CurvePoints scaled = scaleCurve(c, amount);
-        if (!isIdentityCurve(scaled)) _curves['rvb'] = scaled;
-      }
+      _curves.addAll(presetCurves(p, amount));
       _presetAmount = amount;
       _before = false;
     });
@@ -2171,16 +2180,264 @@ class _DevelopPageState extends State<DevelopPage> {
   }
 
   DevelopPreset? get _currentPreset {
-    for (final DevelopPreset p in kPresets) {
+    for (final DevelopPreset p in _allLooks) {
       if (p.id == _presetId) return p;
     }
     return null;
   }
 
+  List<DevelopPreset> get _allLooks => <DevelopPreset>[...kPresets, ..._userLooks];
+
+  Future<void> _loadLooks() async {
+    final LooksData d = await loadLooks();
+    if (!mounted) return;
+    setState(() {
+      _favLooks = d.favorites;
+      _userLooks = d.userLooks;
+    });
+  }
+
+  void _toggleFav(String id) {
+    setState(() {
+      if (!_favLooks.remove(id)) _favLooks.add(id);
+    });
+    saveLooks(_favLooks, _userLooks);
+  }
+
+  /// Recette d'une vignette : tout à zéro, sauf le look [p] à pleine intensité (le même résultat que le toucher sur la photo).
+  String _thumbRecipe(DevelopPreset p) {
+    final Map<String, double> t = presetTargets(p);
+    return jsonEncode(<String, dynamic>{
+      ...defaultValues(),
+      ...t,
+      'bw': (t['bw'] ?? 0) > 0.5,
+      ...curvesToJson(presetCurves(p, 1)),
+    });
+  }
+
+  /// Petite copie de la photo (côté long [maxSide]) pour les vignettes.
+  (Uint8List, int, int) _thumbSource(Uint8List rgba, int w, int h, int maxSide) {
+    final int longSide = math.max(w, h);
+    if (longSide <= maxSide) return (rgba, w, h);
+    final double k = maxSide / longSide;
+    final int tw = math.max(1, (w * k).round()), th = math.max(1, (h * k).round());
+    final Uint8List out = Uint8List(tw * th * 4);
+    for (int y = 0; y < th; y++) {
+      final int y0 = (y * h) ~/ th, y1 = math.max(y0 + 1, ((y + 1) * h) ~/ th);
+      for (int x = 0; x < tw; x++) {
+        final int x0 = (x * w) ~/ tw, x1 = math.max(x0 + 1, ((x + 1) * w) ~/ tw);
+        int r = 0, g = 0, b = 0, n = 0;
+        // moyenne de quelques points du bloc (assez pour une vignette)
+        final int sy = math.max(1, (y1 - y0) ~/ 3), sx = math.max(1, (x1 - x0) ~/ 3);
+        for (int yy = y0; yy < y1; yy += sy) {
+          for (int xx = x0; xx < x1; xx += sx) {
+            final int i = (yy * w + xx) * 4;
+            r += rgba[i];
+            g += rgba[i + 1];
+            b += rgba[i + 2];
+            n++;
+          }
+        }
+        final int o = (y * tw + x) * 4;
+        out[o] = r ~/ n;
+        out[o + 1] = g ~/ n;
+        out[o + 2] = b ~/ n;
+        out[o + 3] = 255;
+      }
+    }
+    return (out, tw, th);
+  }
+
+  /// Fabrique les vignettes manquantes, une par une, sur une petite copie de la photo ouverte.
+  Future<void> _ensureLookThumbs() async {
+    final Uint8List? src = _srcRgba;
+    if (src == null || _thumbBusy) return;
+    if (!identical(_thumbSrc, src)) {
+      for (final ui.Image i in _lookThumbs.values) {
+        i.dispose();
+      }
+      _lookThumbs.clear();
+      _thumbSrc = src;
+    }
+    final List<DevelopPreset> todo = <DevelopPreset>[
+      for (final DevelopPreset p in _allLooks)
+        if (!_lookThumbs.containsKey(p.id)) p,
+    ];
+    if (todo.isEmpty) return;
+    _thumbBusy = true;
+    PhotoEngine? eng;
+    try {
+      final (Uint8List, int, int) small = _thumbSource(src, _w, _h, 240);
+      eng = PhotoEngine.open(small.$1, small.$2, small.$3);
+      for (final DevelopPreset p in todo) {
+        if (!mounted || !identical(_thumbSrc, _srcRgba)) break;
+        final RenderResult r = await eng.render(_thumbRecipe(p));
+        final Completer<ui.Image> done = Completer<ui.Image>();
+        ui.decodeImageFromPixels(r.rgba, r.width, r.height, ui.PixelFormat.rgba8888, done.complete);
+        final ui.Image im = await done.future;
+        if (!mounted || !identical(_thumbSrc, _srcRgba)) {
+          im.dispose();
+          break;
+        }
+        setState(() => _lookThumbs[p.id] = im);
+      }
+    } catch (_) {
+      // pas de vignette : la tuile reste grise, le look s'applique quand même
+    } finally {
+      eng?.close();
+      _thumbBusy = false;
+    }
+    // des looks ont pu être ajoutés pendant le travail
+    if (mounted && _tool == 'presets' && _allLooks.any((DevelopPreset p) => !_lookThumbs.containsKey(p.id))) {
+      _ensureLookThumbs();
+    }
+  }
+
+  /// « Enregistrer mon look » : garde les réglages de look actuels et les courbes sous un nom choisi.
+  Future<void> _saveUserLook() async {
+    final TextEditingController c = TextEditingController(text: 'Mon look ${_userLooks.length + 1}');
+    final String? name = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Enregistrer mon look'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLength: 30,
+          decoration: const InputDecoration(labelText: 'Nom du look'),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Enregistrer')),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    final Map<String, CurvePoints> ch = <String, CurvePoints>{
+      for (final MapEntry<String, CurvePoints> e in _curves.entries)
+        if (!isIdentityCurve(e.value))
+          e.key: <List<double>>[for (final List<double> pt in e.value) <double>[pt[0], pt[1]]],
+    };
+    final DevelopPreset p = DevelopPreset(
+      'u${DateTime.now().millisecondsSinceEpoch}',
+      kUserLookGroup,
+      name,
+      <String, double>{for (final String k in kPresetKeys) k: _values[k] ?? defaultOf(k)},
+      channels: ch.isEmpty ? null : ch,
+      user: true,
+    );
+    setState(() {
+      _userLooks = <DevelopPreset>[..._userLooks, p];
+      _lookFilter = kUserLookGroup;
+    });
+    await saveLooks(_favLooks, _userLooks);
+  }
+
+  Future<void> _deleteUserLook(DevelopPreset p) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text('Supprimer « ${p.name} » ?'),
+        content: const Text('Seul ce look enregistré disparaît de la liste. Vos photos ne changent pas.'),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Supprimer')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _userLooks = <DevelopPreset>[for (final DevelopPreset x in _userLooks) if (x.id != p.id) x];
+      _favLooks.remove(p.id);
+      _lookThumbs.remove(p.id)?.dispose();
+      if (_lookFilter == kUserLookGroup && _userLooks.isEmpty) _lookFilter = 'Tous';
+    });
+    await saveLooks(_favLooks, _userLooks);
+  }
+
+  Widget _lookTile(DevelopPreset p, double width, bool ready) {
+    final bool sel = p.id == _presetId;
+    final bool fav = _favLooks.contains(p.id);
+    final ui.Image? th = _lookThumbs[p.id];
+    final double imgH = width * 0.72;
+    return SizedBox(
+      width: width,
+      child: GestureDetector(
+        onTap: ready
+            ? () {
+                // l'état d'origine est gardé au premier toucher et reste le même d'un look à l'autre
+                if (_presetId == null) _presetBase = null;
+                _applyPreset(p, 1);
+                _commit();
+              }
+            : null,
+        onLongPress: p.user ? () => _deleteUserLook(p) : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Stack(
+              children: <Widget>[
+                Container(
+                  width: width,
+                  height: imgH,
+                  decoration: BoxDecoration(
+                    color: Colors.white10,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: sel ? Colors.amber : Colors.white12, width: sel ? 2.5 : 1),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: th == null
+                      ? const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)))
+                      : RawImage(image: th, fit: BoxFit.cover, width: width, height: imgH),
+                ),
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _toggleFav(p.id),
+                    child: Padding(
+                      padding: const EdgeInsets.all(5),
+                      child: Icon(fav ? Icons.star : Icons.star_border, size: 20, color: fav ? Colors.amber : Colors.white70,
+                          shadows: const <Shadow>[Shadow(blurRadius: 4, color: Colors.black87)]),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 3, bottom: 8),
+              child: Text(p.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, fontWeight: sel ? FontWeight.w700 : FontWeight.w400, color: sel ? Colors.amber : null)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   List<Widget> _presetsPanel(bool ready) {
     final DevelopPreset? current = _currentPreset;
-    final List<Widget> out = <Widget>[
-      _groupTitle('PRÉRÉGLAGES', ready && current != null
+    if (_srcRgba != null && (!identical(_thumbSrc, _srcRgba) || _allLooks.any((DevelopPreset p) => !_lookThumbs.containsKey(p.id)))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tool == 'presets') _ensureLookThumbs();
+      });
+    }
+    final List<String> filters = <String>[
+      'Tous',
+      if (_favLooks.isNotEmpty) 'Favoris',
+      ...kPresetGroups,
+      if (_userLooks.isNotEmpty) kUserLookGroup,
+    ];
+    if (!filters.contains(_lookFilter)) _lookFilter = 'Tous';
+    final List<DevelopPreset> shown = <DevelopPreset>[
+      for (final DevelopPreset p in _allLooks)
+        if (_lookFilter == 'Tous' || (_lookFilter == 'Favoris' ? _favLooks.contains(p.id) : p.group == _lookFilter)) p,
+    ];
+    return <Widget>[
+      _groupTitle('LOOKS', ready && current != null
           ? () {
               _applyPreset(current, 0);
               setState(() => _presetId = null);
@@ -2188,40 +2445,68 @@ class _DevelopPageState extends State<DevelopPage> {
               _commit();
             }
           : null),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: <Widget>[
+            for (final String f in filters)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(f, style: const TextStyle(fontSize: 12)),
+                  selected: _lookFilter == f,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _lookFilter = f),
+                ),
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+      if (shown.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 16),
+          child: Text('Aucun look ici. Touchez l\u2019étoile d\u2019un look pour le mettre en favori.', style: TextStyle(fontSize: 12, color: Colors.white60)),
+        )
+      else
+        LayoutBuilder(builder: (BuildContext ctx, BoxConstraints bc) {
+          const double gap = 8;
+          final double w = (bc.maxWidth - gap * 2) / 3;
+          return Wrap(
+            spacing: gap,
+            children: <Widget>[for (final DevelopPreset p in shown) _lookTile(p, w, ready)],
+          );
+        }),
+      if (current != null) ...<Widget>[
+        const Divider(),
+        _slideRow('Intensité', _presetAmount * 100, 0, 100, '${(_presetAmount * 100).round()} %',
+            (double x) => _applyPreset(current, x / 100), () => _commit(), ready),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: Icon(_before ? Icons.visibility : Icons.compare, size: 18),
+            label: Text(_before ? 'Revenir au résultat' : 'Voir l\u2019original (avant / après)'),
+            onPressed: ready
+                ? () {
+                    setState(() => _before = !_before);
+                    _refresh();
+                  }
+                : null,
+          ),
+        ),
+      ],
+      const SizedBox(height: 6),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+        label: const Text('Enregistrer mon look'),
+        onPressed: ready ? _saveUserLook : null,
+      ),
       const Padding(
-        padding: EdgeInsets.only(bottom: 4),
-        child: Text('Un toucher règle seulement la tonalité, la couleur, le grain, le vignetage et la courbe. Le recadrage, les masques et les suppressions ne bougent pas.',
+        padding: EdgeInsets.only(top: 6),
+        child: Text('Un look règle la tonalité, la couleur, le grain, le vignetage et les courbes. Le recadrage, les masques et les suppressions ne bougent pas. Appui long sur un de vos looks pour le supprimer.',
             style: TextStyle(fontSize: 11, color: Colors.white60)),
       ),
     ];
-    for (final String g in kPresetGroups) {
-      out.add(Padding(
-        padding: const EdgeInsets.only(top: 10, bottom: 2),
-        child: Text(g.toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.5, color: Colors.white60)),
-      ));
-      for (final DevelopPreset p in kPresets.where((DevelopPreset x) => x.group == g)) {
-        out.add(ListTile(
-          dense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-          selected: p.id == _presetId,
-          title: Text(p.name),
-          onTap: ready
-              ? () {
-                  // l'état d'origine est gardé au premier toucher et reste le même d'un préréglage à l'autre
-                  if (_presetId == null) _presetBase = null;
-                  _applyPreset(p, 1);
-                  _commit();
-                }
-              : null,
-        ));
-      }
-    }
-    if (current != null) {
-      out.add(const Divider());
-      out.add(_slideRow('Intensité', _presetAmount * 100, 0, 100, '${(_presetAmount * 100).round()} %',
-          (double x) => _applyPreset(current, x / 100), () => _commit(), ready));
-    }
-    return out;
   }
 
   List<Widget> _colorPanel(bool ready) {
