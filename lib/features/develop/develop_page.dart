@@ -986,11 +986,13 @@ class _DevelopPageState extends State<DevelopPage> {
         return;
       }
       final Uint8List ringed = matchRing(crop, mask, out, side: n);
-      final Uint8List fixed = matchBoundary(crop, mask, ringed, side: n, interior: 0.8);
-      final Uint8List filled = mixPixels(fixed, restoreTexture(crop, mask, fixed, side: n) ?? matchGrain(crop, mask, fixed, side: n), 0.8);
+      // Même traitement que pour LaMa (éclairage d'ensemble complet, grain de la photo à 100 %, bord resserré) : le fondu large de l'essai
+      // laissait un halo adouci par l'encodeur de la diffusion et la teinte restait différente (retour de David, 22/12/2026).
+      final Uint8List fixed = matchBoundary(crop, mask, ringed, side: n, interior: 1.0);
+      final Uint8List filled = restoreTexture(crop, mask, fixed, side: n) ?? matchGrain(crop, mask, fixed, side: n);
       final AiPatch patch = makeAiPatch(
         filled: filled,
-        alpha: featherAlpha(growMask(mask, 12, side: n), 6, side: n),
+        alpha: featherAlpha(mask, 3, side: n),
         win: win,
         w: _w,
         h: _h,

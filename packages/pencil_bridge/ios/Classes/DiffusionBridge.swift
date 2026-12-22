@@ -213,7 +213,6 @@ final class DiffusionBridge {
   // Modèles gardés en mémoire d'une génération à l'autre (rechargés seulement si le réglage de calcul change).
   private static var cachedModels: [String: MLModel] = [:]
   private static var cachedUnits: MLComputeUnits?
-  private static var generationsSinceLoad = 0
 
   private static func loadModel(_ name: String, units: MLComputeUnits) throws -> MLModel {
     if cachedUnits != units {
@@ -314,13 +313,6 @@ final class DiffusionBridge {
     }
     if let f = inflight { fm.createFile(atPath: f.path, contents: Data()) }
     defer { if let f = inflight { try? fm.removeItem(at: f) } }
-    // Mémoire graphique : les modèles sont rechargés toutes les 3 générations (plantage Metal observé après plusieurs générations).
-    generationsSinceLoad += 1
-    if generationsSinceLoad > 3 {
-      cachedModels.removeAll()
-      cachedUnits = nil
-      generationsSinceLoad = 1
-    }
     let nSteps = max(5, min(50, steps))
     var peak = footprintMB()
     let memStart = peak
