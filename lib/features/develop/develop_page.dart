@@ -77,6 +77,20 @@ Future<Uint8List> _encodeJpeg(Uint8List rgba, int w, int h) {
 /// jamais l'écran, que Dart ne peut pas lui envoyer.
 /// Texte de la diffusion pour les variantes de Supprimer (matière « Auto » de l'essai) et éléments à éviter.
 const String _kDiffPrompt = 'plain continuous surface, same material, texture and lighting as the surroundings, soft shadows';
+/// Matières proposées pour les variantes (texte donné à la diffusion ; LaMa, la variante 1, n'utilise pas de texte).
+const Map<String, String> _kMaterials = <String, String>{
+  'Auto': _kDiffPrompt,
+  'Tissu': 'fabric, soft folds, same texture and lighting as the surroundings, soft shadows',
+  'Peau': 'bare skin, smooth natural skin texture, same lighting as the surroundings',
+  'Herbe': 'grass, natural lawn texture, same lighting as the surroundings',
+  'Feuillage': 'foliage, natural leaves and branches, same colors and lighting as the surroundings',
+  'Ciel': 'sky, smooth natural gradient, same colors as the surroundings',
+  'Mur': 'plain wall, smooth paint, same lighting as the surroundings',
+  'Sol': 'floor, ground, same material and lighting as the surroundings',
+  'Bois': 'wood, natural wood grain, same lighting as the surroundings',
+  'Sable': 'sand, fine natural sand texture, same lighting as the surroundings',
+  'Eau': 'water surface, gentle ripples, same colors as the surroundings',
+};
 const String _kDiffNegative = 'person, people, face, text, watermark, blurry, object, logo, cup, feather, bowl, toy, sofa, couch, pillow, cushion, bright light';
 
 Future<Uint8List?> _exemplarInIsolate(Uint8List crop, Uint8List mask, int side, int seed) {
@@ -577,6 +591,8 @@ class _DevelopPageState extends State<DevelopPage> {
   int _rmVarIdx = 0;
   bool _rmVarBusy = false;
   int _rmSeed = 1;
+  String _rmMaterial = 'Auto'; // matière des prochaines variantes (clé de _kMaterials)
+  final Set<String> _rmHidden = <String>{}; // suppressions gardées masquées à l'aperçu (symbole touché), seulement dans l'onglet Supprimer
   bool _rmShowBefore = false;
   Uint8List? _rmPlane; // zone touchée (plan 255 = zone)
   Uint8List? _rmProtect; // objets à GARDER (même taille que la zone ; 255 = protégé) : jamais effacés, même s'ils touchent la zone
@@ -597,7 +613,11 @@ class _DevelopPageState extends State<DevelopPage> {
   Future<void> _reopenPhoto() async {
     final Uint8List? rgba = _srcRgba;
     if (rgba == null || _info.version == null) return;
-    final List<AiPatch> list = <AiPatch>[..._patches, if (_rmPending != null && !_rmShowBefore) _rmPending!];
+    final List<AiPatch> list = <AiPatch>[
+      for (final AiPatch p in _patches)
+        if (!_rmHidden.contains('${p['id']}')) p,
+      if (_rmPending != null && !_rmShowBefore) _rmPending!,
+    ];
     final Uint8List shown = applyAiPatches(rgba, _w, _h, list);
     while (_busy) {
       await Future<void>.delayed(const Duration(milliseconds: 30)); // un rendu utilise encore l'ancien moteur
@@ -788,7 +808,20 @@ class _DevelopPageState extends State<DevelopPage> {
     _rmMargin = 0;
     _rmArea?.dispose();
     _rmArea = null;
+    if (_rmHidden.isNotEmpty) {
+      _rmHidden.clear(); // hors de l'onglet Supprimer, toutes les suppressions gardées sont de nouveau visibles
+      Future<void>.microtask(() => unawaited(_reopenPhoto()));
+    }
     _samLeave();
+  }
+
+  /// Toucher le symbole d'une suppression gardée : la masque ou la montre à l'aperçu (n'efface rien et ne change pas l'export).
+  Future<void> _rmToggleMarker(String id) async {
+    if (_rmBusy || _rmVarBusy || _aiBusy) return;
+    setState(() {
+      if (!_rmHidden.remove(id)) _rmHidden.add(id);
+    });
+    await _reopenPhoto();
   }
 
   Future<void> _rmLeave() async {
@@ -938,7 +971,7 @@ class _DevelopPageState extends State<DevelopPage> {
       final VisionDiffusion r = await VisionBridge.diffusionGenerate(
         crop,
         mask,
-        prompt: _kDiffPrompt,
+        prompt: _kMaterials[_rmMaterial] ?? _kDiffPrompt,
         negative: _kDiffNegative,
         steps: 15,
         guidance: 5.0,
@@ -970,7 +1003,7 @@ class _DevelopPageState extends State<DevelopPage> {
         _rmVarIdx = _rmVariants.length - 1;
         _rmPending = patch;
         _rmShowBefore = false;
-        _rmInfo = 'Variante ${_rmVarIdx + 1} (diffusion, graine $seed) en ${(r.totalMs / 1000).toStringAsFixed(1)} s.';
+        _rmInfo = 'Variante ${_rmVarIdx + 1} (diffusion, $_rmMaterial, graine $seed) en ${(r.totalMs / 1000).toStringAsFixed(1)} s.';
       });
       tick.cancel();
       await _reopenPhoto();
@@ -1110,7 +1143,7 @@ class _DevelopPageState extends State<DevelopPage> {
 
   bool _diffBusy = false;
 
-  /// ESSAI diffusion : Stable Diffusion « Inpainting » (Core ML 6 bits, ≈ 958 Mo, fenêtre 512 x 512) sur la zone peinte, pour comparer
+  /// ESSAI diffusion (écran retiré de l'interface en 0.35.55, code gardé) : Stable Diffusion « Inpainting » (Core ML 6 bits, ≈ 958 Mo, fenêtre 512 x 512) sur la zone peinte, pour comparer
   /// avec LaMa (temps, mémoire, qualité) et voir plusieurs variantes (une graine différente à chaque génération). Ne change rien à la photo.
   Future<void> _diffusionTest() async {
     final Uint8List? rgba = _srcRgba;
@@ -1540,6 +1573,22 @@ class _DevelopPageState extends State<DevelopPage> {
           ),
         FilledButton.icon(onPressed: _rmVarBusy ? null : _rmKeep, icon: const Icon(Icons.check), label: const Text('Garder ce résultat')),
         const SizedBox(height: 6),
+        const SizedBox(height: 6),
+        const Text('Matière des variantes', style: TextStyle(fontSize: 11, color: Colors.white54)),
+        Wrap(
+          spacing: 6,
+          runSpacing: 2,
+          children: <Widget>[
+            for (final String m in _kMaterials.keys)
+              ChoiceChip(
+                label: Text(m, style: const TextStyle(fontSize: 12)),
+                visualDensity: VisualDensity.compact,
+                selected: _rmMaterial == m,
+                onSelected: _rmVarBusy ? null : (_) => setState(() => _rmMaterial = m),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
         OutlinedButton.icon(
           onPressed: _rmVarBusy || _rmBusy || _diffBusy ? null : _rmVariant,
           icon: _rmVarBusy
@@ -1552,11 +1601,6 @@ class _DevelopPageState extends State<DevelopPage> {
       ],
       const SizedBox(height: 6),
       OutlinedButton(onPressed: hasZone || hasResult ? () => unawaited(_rmCancel()) : null, child: const Text('Effacer la zone')),
-      const SizedBox(height: 6),
-      OutlinedButton(
-        onPressed: hasZone && !hasResult && !_rmBusy && !_diffBusy ? _diffusionTest : null,
-        child: Text(_diffBusy ? 'Diffusion…' : 'Essai diffusion'),
-      ),
       if (_patches.isNotEmpty) ...<Widget>[
         const SizedBox(height: 10),
         Text(
@@ -4638,6 +4682,17 @@ class _DevelopPageState extends State<DevelopPage> {
         child: MaskOverlay(
           image: _shown!,
           area: _rmPending == null ? _rmArea : null,
+          markers: <MaskMarker>[
+            for (final AiPatch p in _patches)
+              if (p['x0'] is num && p['y0'] is num && p['s'] is num && _w > 0 && _h > 0)
+                MaskMarker(
+                  id: '${p['id']}',
+                  fx: ((p['x0'] as num) + (p['s'] as num) / 2).clamp(0.02, 0.98).toDouble(),
+                  fy: ((p['y0'] as num) + (p['s'] as num) * _w / _h / 2).clamp(0.02, 0.98).toDouble(),
+                  hidden: _rmHidden.contains('${p['id']}'),
+                ),
+          ],
+          onMarkerTap: (String id) => unawaited(_rmToggleMarker(id)),
           comp: null,
           invert: false,
           drawKind: null,

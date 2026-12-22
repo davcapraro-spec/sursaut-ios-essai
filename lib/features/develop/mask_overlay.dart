@@ -31,9 +31,15 @@ class MaskOverlay extends StatefulWidget {
     required this.onEdit,
     required this.onEditEnd,
     this.area,
+    this.markers = const <MaskMarker>[],
+    this.onMarkerTap,
   });
 
   final ui.Image image;
+
+  /// Repères des suppressions gardées (onglet Supprimer) : un symbole au centre de chaque zone, qui suit le zoom.
+  final List<MaskMarker> markers;
+  final ValueChanged<String>? onMarkerTap;
 
   /// Zone du masque d'IA choisi, en rouge transparent (même repère que la photo), ou null.
   final ui.Image? area;
@@ -438,11 +444,43 @@ class _MaskOverlayState extends State<MaskOverlay> {
               ),
             ),
           ),
+          for (final MaskMarker m in widget.markers)
+            Positioned(
+              left: img.left + m.fx * img.width - 17,
+              top: img.top + m.fy * img.height - 17,
+              width: 34,
+              height: 34,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onMarkerTap == null ? null : () => widget.onMarkerTap!(m.id),
+                child: Center(
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: m.hidden ? const Color(0x99000000) : const Color(0xCCF2A33A),
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                    child: Icon(m.hidden ? Icons.visibility_off : Icons.auto_fix_high, size: 15, color: Colors.white),
+                  ),
+                ),
+              ),
+            ),
           Positioned(right: 12, bottom: 12, child: _zoomBar()),
         ],
       );
     });
   }
+}
+
+/// Repère d'une suppression gardée : centre de la zone (fractions de la photo) ; [hidden] : la suppression est masquée à l'aperçu.
+class MaskMarker {
+  const MaskMarker({required this.id, required this.fx, required this.fy, required this.hidden});
+  final String id;
+  final double fx;
+  final double fy;
+  final bool hidden;
 }
 
 class _MaskPainter extends CustomPainter {

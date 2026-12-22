@@ -1,7 +1,7 @@
 name: sursaut_essai
 description: "Sursaut iPad : application d'essai de l'étape 0 (chaîne de compilation et d'installation)."
 publish_to: "none"
-version: 0.35.54+177
+version: 0.35.55+178
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
