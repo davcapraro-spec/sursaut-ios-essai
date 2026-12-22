@@ -75,6 +75,10 @@ Future<Uint8List> _encodeJpeg(Uint8List rgba, int w, int h) {
 
 /// Copie de morceaux de la photo dans un fil séparé. Fonction autonome (comme [_encodeJpeg]) : le fil ne reçoit que les pixels,
 /// jamais l'écran, que Dart ne peut pas lui envoyer.
+/// Texte de la diffusion pour les variantes de Supprimer (matière « Auto » de l'essai) et éléments à éviter.
+const String _kDiffPrompt = 'plain continuous surface, same material, texture and lighting as the surroundings, soft shadows';
+const String _kDiffNegative = 'person, people, face, text, watermark, blurry, object, logo, cup, feather, bowl, toy, sofa, couch, pillow, cushion, bright light';
+
 Future<Uint8List?> _exemplarInIsolate(Uint8List crop, Uint8List mask, int side, int seed) {
   final Uint8List c = Uint8List.fromList(crop);
   final Uint8List m = Uint8List.fromList(mask);
@@ -569,6 +573,10 @@ class _DevelopPageState extends State<DevelopPage> {
   bool _removeAi = false; // onglet Supprimer : mode « Objet (IA) »
   bool _rmBusy = false;
   AiPatch? _rmPending; // résultat calculé, pas encore gardé
+  final List<AiPatch> _rmVariants = <AiPatch>[]; // variantes du résultat en cours : 1 = LaMa, puis une par « Autre variante » (diffusion)
+  int _rmVarIdx = 0;
+  bool _rmVarBusy = false;
+  int _rmSeed = 1;
   bool _rmShowBefore = false;
   Uint8List? _rmPlane; // zone touchée (plan 255 = zone)
   Uint8List? _rmProtect; // objets à GARDER (même taille que la zone ; 255 = protégé) : jamais effacés, même s'ils touchent la zone
@@ -858,6 +866,11 @@ class _DevelopPageState extends State<DevelopPage> {
         side: n,
       );
       setState(() {
+        _rmVariants
+          ..clear()
+          ..add(patch);
+        _rmVarIdx = 0;
+        _rmSeed = 1;
         _rmPending = patch;
         _rmShowBefore = false;
         _rmInfo = 'Reconstruction faite en ${(r.runMs / 1000).toStringAsFixed(1)} s'
@@ -871,12 +884,121 @@ class _DevelopPageState extends State<DevelopPage> {
     }
   }
 
+  /// Variantes (comme « Essayer des variations » de Lightroom) : la variante 1 est le résultat de LaMa ; chaque « Autre variante » ajoute
+  /// un résultat par diffusion (graine suivante, fenêtre 512 x 512), calculé seulement à la demande. « Garder ce résultat » garde la variante affichée.
+  Future<void> _rmVariant() async {
+    final Uint8List? rgba = _srcRgba;
+    final Uint8List? plane = _rmPlane;
+    if (rgba == null || plane == null || !_rmHas || _rmBusy || _rmVarBusy || _diffBusy || _rmVariants.isEmpty || _w == 0 || _h == 0) return;
+    if (!await VisionBridge.diffusionPresent()) {
+      if (!mounted) return;
+      final bool? ok = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext context) => AlertDialog(
+          title: const Text('Télécharger le modèle de variantes ?'),
+          content: const Text('Les variantes utilisent un modèle de diffusion (≈ 958 Mo), téléchargé une seule fois. De préférence en Wi-Fi.'),
+          actions: <Widget>[
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Annuler')),
+            FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Télécharger')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    if (!mounted) return;
+    setState(() => _rmVarBusy = true);
+    final Timer tick = _startRmTicker('Diffusion : nouvelle variante…');
+    try {
+      if (!await VisionBridge.diffusionPresent()) {
+        _say('Téléchargement du modèle (≈ 958 Mo)… patientez, ne quittez pas l\'application.');
+        final String? e = await VisionBridge.diffusionDownload();
+        if (e != null) {
+          _say(e);
+          return;
+        }
+      }
+      final AiWindow? win = aiWindow(plane, _rmPw, _rmPh, _w, _h);
+      if (win == null) {
+        _say('Peignez d\'abord ce qu\'il faut retirer.');
+        return;
+      }
+      const int n = 512;
+      final Uint8List base = _withPatches(rgba, _w, _h);
+      final Uint8List crop = lamaCrop(base, _w, _h, win.x0, win.y0, win.side, outSide: n);
+      Uint8List mask = growMask(aiWindowMask(plane, _rmPw, _rmPh, _w, _h, win, side: n), 2, side: n);
+      final Uint8List? keep = _rmProtect;
+      if (keep != null && keep.length == _rmPw * _rmPh) {
+        mask = subtractProtected(mask, growMask(aiWindowMask(keep, _rmPw, _rmPh, _w, _h, win, side: n), 2, side: n));
+        if (!mask.any((int v) => v > 127)) {
+          _say('Il ne reste rien à retirer : la zone est entièrement protégée.');
+          return;
+        }
+      }
+      final int seed = _rmSeed;
+      final VisionDiffusion r = await VisionBridge.diffusionGenerate(
+        crop,
+        mask,
+        prompt: _kDiffPrompt,
+        negative: _kDiffNegative,
+        steps: 15,
+        guidance: 5.0,
+        seed: seed,
+        units: 'cpuAndGPU',
+        scheduler: 'dpm',
+      );
+      if (!mounted || _rmVariants.isEmpty) return; // résultat gardé, écarté ou zone effacée pendant le calcul
+      final Uint8List? out = r.rgba;
+      if (r.error != null || out == null) {
+        _say(r.error ?? 'La diffusion n\'a rien rendu.');
+        return;
+      }
+      final Uint8List ringed = matchRing(crop, mask, out, side: n);
+      final Uint8List fixed = matchBoundary(crop, mask, ringed, side: n, interior: 0.8);
+      final Uint8List filled = mixPixels(fixed, restoreTexture(crop, mask, fixed, side: n) ?? matchGrain(crop, mask, fixed, side: n), 0.8);
+      final AiPatch patch = makeAiPatch(
+        filled: filled,
+        alpha: featherAlpha(growMask(mask, 12, side: n), 6, side: n),
+        win: win,
+        w: _w,
+        h: _h,
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        side: n,
+      );
+      setState(() {
+        _rmSeed = seed + 1;
+        _rmVariants.add(patch);
+        _rmVarIdx = _rmVariants.length - 1;
+        _rmPending = patch;
+        _rmShowBefore = false;
+        _rmInfo = 'Variante ${_rmVarIdx + 1} (diffusion, graine $seed) en ${(r.totalMs / 1000).toStringAsFixed(1)} s.';
+      });
+      tick.cancel();
+      await _reopenPhoto();
+    } finally {
+      tick.cancel();
+      if (mounted) setState(() => _rmVarBusy = false);
+    }
+  }
+
+  /// Flèches ‹ 1/3 › : affiche une autre variante déjà calculée.
+  Future<void> _rmSelectVariant(int i) async {
+    if (_rmBusy || _rmVarBusy || i < 0 || i >= _rmVariants.length) return;
+    setState(() {
+      _rmVarIdx = i;
+      _rmPending = _rmVariants[i];
+      _rmShowBefore = false;
+    });
+    await _reopenPhoto();
+  }
+
   /// « Garder ce résultat » : la rustine entre dans la recette (une étape d'annulation) et on peut choisir un autre objet.
   void _rmKeep() {
     final AiPatch? p = _rmPending;
-    if (p == null) return;
+    if (p == null || _rmVarBusy) return;
     setState(() {
       _patches = <AiPatch>[..._patches, p];
+      _rmVariants.clear();
+      _rmVarIdx = 0;
       _rmPending = null;
       _rmPlane = null;
       _rmProtect = null;
@@ -896,6 +1018,8 @@ class _DevelopPageState extends State<DevelopPage> {
   /// « Recommencer » : le résultat est écarté, la zone reste (on peut changer la marge ou les points puis relancer).
   Future<void> _rmRedo() async {
     setState(() {
+      _rmVariants.clear();
+      _rmVarIdx = 0;
       _rmPending = null;
       _rmShowBefore = false;
       _rmInfo = '';
@@ -907,6 +1031,8 @@ class _DevelopPageState extends State<DevelopPage> {
   Future<void> _rmCancel() async {
     final bool hadPending = _rmPending != null;
     setState(() {
+      _rmVariants.clear();
+      _rmVarIdx = 0;
       _rmPending = null;
       _rmPlane = null;
       _rmProtect = null;
@@ -1397,9 +1523,32 @@ class _DevelopPageState extends State<DevelopPage> {
           label: Text(_rmBusy ? 'Reconstruction…' : 'Supprimer'),
         )
       else ...<Widget>[
-        FilledButton.icon(onPressed: _rmKeep, icon: const Icon(Icons.check), label: const Text('Garder ce résultat')),
+        if (_rmVariants.length > 1)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              IconButton(
+                onPressed: _rmVarBusy || _rmVarIdx == 0 ? null : () => unawaited(_rmSelectVariant(_rmVarIdx - 1)),
+                icon: const Icon(Icons.chevron_left),
+              ),
+              Text('Variante ${_rmVarIdx + 1} / ${_rmVariants.length}'),
+              IconButton(
+                onPressed: _rmVarBusy || _rmVarIdx >= _rmVariants.length - 1 ? null : () => unawaited(_rmSelectVariant(_rmVarIdx + 1)),
+                icon: const Icon(Icons.chevron_right),
+              ),
+            ],
+          ),
+        FilledButton.icon(onPressed: _rmVarBusy ? null : _rmKeep, icon: const Icon(Icons.check), label: const Text('Garder ce résultat')),
         const SizedBox(height: 6),
-        OutlinedButton(onPressed: _rmRedo, child: const Text('Recommencer')),
+        OutlinedButton.icon(
+          onPressed: _rmVarBusy || _rmBusy || _diffBusy ? null : _rmVariant,
+          icon: _rmVarBusy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.auto_awesome),
+          label: Text(_rmVarBusy ? 'Variante en cours…' : 'Autre variante'),
+        ),
+        const SizedBox(height: 6),
+        OutlinedButton(onPressed: _rmVarBusy ? null : _rmRedo, child: const Text('Recommencer')),
       ],
       const SizedBox(height: 6),
       OutlinedButton(onPressed: hasZone || hasResult ? () => unawaited(_rmCancel()) : null, child: const Text('Effacer la zone')),

@@ -213,6 +213,7 @@ final class DiffusionBridge {
   // Modèles gardés en mémoire d'une génération à l'autre (rechargés seulement si le réglage de calcul change).
   private static var cachedModels: [String: MLModel] = [:]
   private static var cachedUnits: MLComputeUnits?
+  private static var generationsSinceLoad = 0
 
   private static func loadModel(_ name: String, units: MLComputeUnits) throws -> MLModel {
     if cachedUnits != units {
@@ -295,7 +296,31 @@ final class DiffusionBridge {
     defer { lock.unlock() }
     let n = side
     guard rgba.count >= n * n * 4, mask.count >= n * n else { return fail("Image ou masque de la mauvaise taille (512 x 512 attendu).") }
-    let wanted = unitsFrom(units)
+    // Témoin de plantage : s'il existe au départ, la génération précédente a fermé l'app (assertion de Metal, non rattrapable) :
+    // le calcul passe alors sur processeur seul tant que le fichier « gpu_desactive.flag » existe.
+    let fm = FileManager.default
+    let flagDir = try? baseURL()
+    let inflight = flagDir?.appendingPathComponent("generation_en_cours.flag")
+    let gpuOff = flagDir?.appendingPathComponent("gpu_desactive.flag")
+    if let f = inflight, let g = gpuOff, fm.fileExists(atPath: f.path) {
+      fm.createFile(atPath: g.path, contents: Data())
+      try? fm.removeItem(at: f)
+    }
+    var wanted = unitsFrom(units)
+    var forcedCpu = false
+    if let g = gpuOff, fm.fileExists(atPath: g.path), wanted != .cpuOnly {
+      wanted = .cpuOnly
+      forcedCpu = true
+    }
+    if let f = inflight { fm.createFile(atPath: f.path, contents: Data()) }
+    defer { if let f = inflight { try? fm.removeItem(at: f) } }
+    // Mémoire graphique : les modèles sont rechargés toutes les 3 générations (plantage Metal observé après plusieurs générations).
+    generationsSinceLoad += 1
+    if generationsSinceLoad > 3 {
+      cachedModels.removeAll()
+      cachedUnits = nil
+      generationsSinceLoad = 1
+    }
     let nSteps = max(5, min(50, steps))
     var peak = footprintMB()
     let memStart = peak
@@ -529,6 +554,7 @@ final class DiffusionBridge {
       lines.append("Décodeur d'image : chargement \(loadDecMs) ms, calcul \(ms(t0) - loadDecMs) ms")
       samplePeak()
       let total = ms(startAll)
+      if forcedCpu { lines.append("Calcul forcé sur processeur seul : la génération précédente avait fait fermer l'application (mémoire graphique).") }
       lines.append("Total \(total) ms · mémoire \(Int(memStart)) Mo au départ, pic \(Int(peak)) Mo, fin \(Int(footprintMB())) Mo · \(units) · \(useDpm ? "DPM-Solver++" : "DDIM") · \(nSteps) pas · échelle \(guidance) · graine \(seed)")
       return [
         "rgba": FlutterStandardTypedData(bytes: result),
