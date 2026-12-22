@@ -600,6 +600,8 @@ class _DevelopPageState extends State<DevelopPage> {
   int _rmVarIdx = 0;
   bool _rmVarBusy = false;
   int _rmSeed = 1;
+  String _rmVarKind = 'lama'; // type des prochaines variantes : 'lama' (rapide) ou 'diff' (créative)
+  int _rmLamaN = 1; // variantes LaMa déjà faites (la variante 1 en est une)
   String _rmMaterial = 'Auto'; // matière des prochaines variantes (clé de _kMaterials)
   final Set<String> _rmHidden = <String>{}; // suppressions gardées masquées à l'aperçu (symbole touché), seulement dans l'onglet Supprimer
   bool _rmShowBefore = false;
@@ -913,6 +915,7 @@ class _DevelopPageState extends State<DevelopPage> {
           ..add(patch);
         _rmVarIdx = 0;
         _rmSeed = 1;
+        _rmLamaN = 1;
         _rmPending = patch;
         _rmShowBefore = false;
         _rmInfo = 'Reconstruction faite en ${(r.runMs / 1000).toStringAsFixed(1)} s'
@@ -928,7 +931,76 @@ class _DevelopPageState extends State<DevelopPage> {
 
   /// Variantes (comme « Essayer des variations » de Lightroom) : la variante 1 est le résultat de LaMa ; chaque « Autre variante » ajoute
   /// un résultat par diffusion (graine suivante, fenêtre 512 x 512), calculé seulement à la demande. « Garder ce résultat » garde la variante affichée.
-  Future<void> _rmVariant() async {
+  Future<void> _rmVariant() => _rmVarKind == 'lama' ? _rmVariantLama() : _rmVariantDiff();
+
+  /// Réglages des variantes rapides (contour agrandi en px, contexte x) : chacune regarde un autre contour et une autre part de photo.
+  static const List<(int, double)> _kLamaVariants = <(int, double)>[
+    (9, 1.0), (3, 1.5), (9, 0.75), (15, 1.5), (3, 0.75), (15, 1.0),
+  ];
+
+  /// Variante rapide : LaMa de nouveau, avec un autre contour et un autre contexte (mêmes post-traitements que la variante 1).
+  Future<void> _rmVariantLama() async {
+    final Uint8List? rgba = _srcRgba;
+    final Uint8List? plane = _rmPlane;
+    if (rgba == null || plane == null || !_rmHas || _rmBusy || _rmVarBusy || _diffBusy || _rmVariants.isEmpty || _w == 0 || _h == 0) return;
+    setState(() => _rmVarBusy = true);
+    final Timer tick = _startRmTicker('LaMa : nouvelle variante…');
+    try {
+      final AiWindow? win0 = aiWindow(plane, _rmPw, _rmPh, _w, _h);
+      if (win0 == null) {
+        _say('Peignez d\'abord ce qu\'il faut retirer.');
+        return;
+      }
+      final (int, double) cfg = _kLamaVariants[(_rmLamaN - 1) % _kLamaVariants.length];
+      final AiWindow win = scaleAiWindow(win0, cfg.$2, _w, _h);
+      const int n = kLamaBigSide;
+      final Uint8List base = _withPatches(rgba, _w, _h);
+      final Uint8List crop = lamaCrop(base, _w, _h, win.x0, win.y0, win.side, outSide: n);
+      Uint8List mask = growMask(aiWindowMask(plane, _rmPw, _rmPh, _w, _h, win, side: n), cfg.$1, side: n);
+      final Uint8List? keep = _rmProtect;
+      if (keep != null && keep.length == _rmPw * _rmPh) {
+        mask = subtractProtected(mask, growMask(aiWindowMask(keep, _rmPw, _rmPh, _w, _h, win, side: n), 2, side: n));
+        if (!mask.any((int v) => v > 127)) {
+          _say('Il ne reste rien à retirer : la zone est entièrement protégée.');
+          return;
+        }
+      }
+      final VisionLama r = await VisionBridge.lamaBigFill(crop, mask, units: 'cpuOnly');
+      if (!mounted || _rmVariants.isEmpty) return;
+      final Uint8List? filled = r.rgba;
+      if (r.error != null || filled == null) {
+        _say(r.error ?? 'LaMa n\'a rien rendu.');
+        return;
+      }
+      final Uint8List ringed = matchRing(crop, mask, filled, side: n);
+      final Uint8List fixed = matchBoundary(crop, mask, ringed, side: n, interior: 0.8);
+      final AiPatch patch = makeAiPatch(
+        filled: restoreTexture(crop, mask, fixed, side: n) ?? matchGrain(crop, mask, fixed, side: n),
+        alpha: featherAlpha(mask, 3, side: n),
+        win: win,
+        w: _w,
+        h: _h,
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        side: n,
+      );
+      setState(() {
+        _rmLamaN++;
+        _rmVariants.add(patch);
+        _rmVarIdx = _rmVariants.length - 1;
+        _rmPending = patch;
+        _rmShowBefore = false;
+        _rmInfo = 'Variante ${_rmVarIdx + 1} (rapide, contour +${cfg.$1} px, contexte x${cfg.$2}) en ${(r.runMs / 1000).toStringAsFixed(1)} s.';
+      });
+      tick.cancel();
+      await _reopenPhoto();
+    } finally {
+      tick.cancel();
+      if (mounted) setState(() => _rmVarBusy = false);
+    }
+  }
+
+  /// Variante créative : diffusion (voir ci-dessus).
+  Future<void> _rmVariantDiff() async {
     final Uint8List? rgba = _srcRgba;
     final Uint8List? plane = _rmPlane;
     if (rgba == null || plane == null || !_rmHas || _rmBusy || _rmVarBusy || _diffBusy || _rmVariants.isEmpty || _w == 0 || _h == 0) return;
@@ -1585,7 +1657,40 @@ class _DevelopPageState extends State<DevelopPage> {
         FilledButton.icon(onPressed: _rmVarBusy ? null : _rmKeep, icon: const Icon(Icons.check), label: const Text('Garder ce résultat')),
         const SizedBox(height: 6),
         const SizedBox(height: 6),
-        const Text('Matière des variantes', style: TextStyle(fontSize: 11, color: Colors.white54)),
+        const Text('Type de variante', style: TextStyle(fontSize: 11, color: Colors.white54)),
+        Row(
+          children: <Widget>[
+            for (final (String, String) k in const <(String, String)>[('lama', 'Rapide (LaMa)'), ('diff', 'Créative (diffusion)')])
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: SizedBox(width: double.infinity, child: Text(k.$2, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12))),
+                    visualDensity: VisualDensity.compact,
+                    selected: _rmVarKind == k.$1,
+                    onSelected: _rmVarBusy ? null : (_) => setState(() => _rmVarKind = k.$1),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Text(
+            _rmVarKind == 'lama'
+                ? 'Rapide : quelques secondes, même netteté que la variante 1, aucun téléchargement. Chaque variante change le contour de la zone et la part de photo regardée.'
+                : 'Créative : modèle de diffusion (≈ 958 Mo la première fois), plus lent, résultats plus différents.',
+            style: const TextStyle(fontSize: 11, color: Colors.white54),
+          ),
+        ),
+        Opacity(
+          opacity: _rmVarKind == 'lama' ? 0.4 : 1,
+          child: IgnorePointer(
+            ignoring: _rmVarKind == 'lama',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+        const Text('Matière (créative seulement)', style: TextStyle(fontSize: 11, color: Colors.white54)),
         Wrap(
           spacing: 6,
           runSpacing: 2,
@@ -1598,6 +1703,10 @@ class _DevelopPageState extends State<DevelopPage> {
                 onSelected: _rmVarBusy ? null : (_) => setState(() => _rmMaterial = m),
               ),
           ],
+        ),
+              ],
+            ),
+          ),
         ),
         const SizedBox(height: 6),
         OutlinedButton.icon(

@@ -52,6 +52,16 @@ AiWindow? aiWindow(Uint8List plane, int pw, int ph, int w, int h) {
   return AiWindow(x0, y0, side, wanted > limit * 1.02);
 }
 
+/// Même centre que [win], contexte multiplié par [k] (variantes rapides de LaMa) ; borné à la photo [w] x [h].
+AiWindow scaleAiWindow(AiWindow win, double k, int w, int h) {
+  final int limit = math.min(w, h);
+  final int side = math.max(math.min(kAiMinWindow, limit), math.min(limit, (win.side * k).round()));
+  final double cx = win.x0 + win.side / 2, cy = win.y0 + win.side / 2;
+  final int x0 = (cx - side / 2).round().clamp(0, w - side).toInt();
+  final int y0 = (cy - side / 2).round().clamp(0, h - side).toInt();
+  return AiWindow(x0, y0, side, win.tooBig || side >= limit);
+}
+
 /// Masque [side] x [side] de la fenêtre (255 = à remplir), pris dans le plan de la zone.
 Uint8List aiWindowMask(Uint8List plane, int pw, int ph, int w, int h, AiWindow win, {int side = kLamaSide}) {
   final Uint8List m = Uint8List(side * side);

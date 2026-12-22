@@ -370,4 +370,19 @@ void ringTests() {
       expect(out[(5 * s + 5) * 4], 120);
     });
   });
+
+  test('scaleAiWindow : même centre, côté multiplié, toujours dans la photo', () {
+    const AiWindow win = AiWindow(400, 300, 400, false);
+    final AiWindow big = scaleAiWindow(win, 1.5, 2000, 1500);
+    expect(big.side, 600);
+    expect(big.x0 + big.side / 2, closeTo(600, 1));
+    expect(big.y0 + big.side / 2, closeTo(500, 1));
+    final AiWindow edge = scaleAiWindow(const AiWindow(0, 0, 400, false), 1.5, 2000, 1500);
+    expect(edge.x0, 0);
+    expect(edge.y0, 0);
+    final AiWindow capped = scaleAiWindow(win, 10, 2000, 1500);
+    expect(capped.side, 1500);
+    expect(capped.tooBig, isTrue);
+    expect(scaleAiWindow(win, 0.1, 2000, 1500).side, 160);
+  });
 }

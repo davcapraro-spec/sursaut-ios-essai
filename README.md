@@ -12,8 +12,10 @@ Version courante : voir `pubspec.yaml` (affichée aussi dans l'application).
 - Ouverture d'une photo, y compris les RAW (lecture par LibRaw, couleur RAW, développement RAW).
 - Réglages de développement, courbe, HSL, histogramme, recadrage, retouche de taches, masques.
 - Annuler / rétablir, historique des recettes, sauvegarde.
+- **Looks** (onglet « Looks », 0.35.57) : 18 looks en grille de vignettes faites sur la photo ouverte, filtres par rubrique, favoris (étoile), « Enregistrer mon look » (réglages et courbes, gardés dans `looks.json`), intensité, avant / après. Courbes par canal pour l'étalonnage (Teal et orange, Cinéma). Valeurs à régler à l'œil.
 - Masques par IA : sélection au toucher (SAM 2.1), personnes, visage, parties du corps (MediaPipe) ; précision des personnes collées en attente.
 - **Supprimer (IA)** : on peint la zone au pinceau, LaMa (Core ML, embarqué dans l'app) la reconstruit ; annulable, gardé dans le fichier de retouche (`ai_patches`). **En cours d'essai sur l'iPad** : le résultat était faux en 0.35.5 (Neural Engine), corrigé en 0.35.7, à re-tester.
+- **Variantes de suppression** (0.35.52 à 0.35.58) : variante 1 = LaMa ; « Autre variante » au choix : **rapide** (LaMa de nouveau avec un autre contour et un autre contexte, sans téléchargement) ou **créative** = diffusion Stable Diffusion Inpainting Core ML 6 bits (≈ 958 Mo, téléchargé à la demande, licence CreativeML Open RAIL-M), choix de la matière, marqueurs sur les zones effacées (onglet Supprimer). **Non vérifié sur l'iPad** : teinte et netteté des variantes ; un plantage Metal de la diffusion a été relevé en 0.35.55 (cause non établie).
 - **Essai LaMa** et **Essai Vision** (segmentation au toucher d'Apple, iPadOS 27) : boutons de test en haut de Développement, à retirer une fois la suppression validée.
 
 **Capturer** (`lib/features/capture`), mode connecté Sony A7 IV en USB-C
